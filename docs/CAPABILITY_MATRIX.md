@@ -13,6 +13,9 @@ Status is about this repository right now, not the ambition in `PLAN.md`.
 | Dynamic notch (spring morph, live activities) | Done: state machine and geometry spring + painted snapshot; media session not wired | `aether-notch`, `aether-renderer::surfaces` |
 | Widget engine, 72-widget catalogue | Done: polling engine, real CPU/RAM/uptime/network/battery/disk providers; most catalogue entries await providers | `aether-widgets`, `aether-platform::sysinfo` |
 | Ambient snapshot mode | Done: `--surface dock\|notch\|widgets\|all` | `aether-shell` |
+| Task manager: process tree, CPU graph, guarded end-task | Done: model + Win32/`proc` providers + painted sheet; Windows runtime unverified | `aether-processes`, `aether-platform::process_list` |
+| Window manager: snap layouts, workspaces, edge gestures | Done: model + `SetWindowPos` apply + painted overlay | `aether-wm`, `aether-platform::wm` |
+| Settings and profiles | Done: validated preview bound to config, profiles, painted sheet; control centre not built | `aether-settings` |
 | Fuzzy app/file search, history, favourites, aliases | Done | `aether-indexer`, `aether-core` |
 | Inline calculator + unit/temperature conversion | Done | `aether-launcher::math` |
 | System commands with confirmation | Done (commands) | `aether-launcher::actions` |

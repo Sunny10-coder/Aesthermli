@@ -9,8 +9,11 @@ aether-core = { path = "../aether-core" }
 aether-dock = { path = "../aether-dock" }
 aether-glass = { path = "../aether-glass" }
 aether-notch = { path = "../aether-notch" }
+aether-processes = { path = "../aether-processes" }
+aether-settings = { path = "../aether-settings" }
 aether-ui = { path = "../aether-ui" }
 aether-widgets = { path = "../aether-widgets" }
+aether-wm = { path = "../aether-wm" }
 fontdue = "0.9"
 bytemuck.workspace = true
 pollster.workspace = true

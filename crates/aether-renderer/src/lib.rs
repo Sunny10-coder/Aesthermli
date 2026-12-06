@@ -11,6 +11,7 @@
 pub mod paint;
 pub mod surface;
 pub mod surfaces;
+pub mod system;
 pub mod text;
 pub mod ui;
 
@@ -230,6 +231,69 @@ pub fn snapshot_ambient(
         path: path.to_path_buf(),
         bytes,
         note: Some("ambient surfaces over the desktop backdrop".into()),
+    })
+}
+
+/// Renders one system surface — task manager, snap hint or settings — over the
+/// desktop backdrop.
+#[allow(clippy::too_many_arguments)]
+pub fn snapshot_system(
+    frame: &Frame,
+    what: &str,
+    manager: Option<&aether_processes::TaskManager>,
+    preview: Option<&aether_settings::Preview>,
+    profiles: &[&str],
+    active: Option<&str>,
+    face: Option<&SurfaceFace>,
+    tokens: &Tokens,
+    path: &Path,
+) -> Result<Snapshot, RendererError> {
+    let mut rgba = backdrop_rgba(frame);
+    {
+        let mut canvas = Canvas::new(frame.width, frame.height, &mut rgba);
+        let faces = face.map(|f| &f.faces);
+        let area = paint::Rect::new(0.0, 0.0, frame.width as f32, frame.height as f32);
+        match what {
+            "tasks" => {
+                let sheet =
+                    paint::Rect::new(area.w * 0.12, area.h * 0.10, area.w * 0.76, area.h * 0.80);
+                if let Some(manager) = manager {
+                    system::tasks(&mut canvas, sheet, manager, tokens, faces);
+                }
+            }
+            "snap" => {
+                system::snap_hint(
+                    &mut canvas,
+                    area,
+                    aether_wm::SnapLayout::Quarters,
+                    Some(1),
+                    tokens,
+                );
+            }
+            "settings" => {
+                let sheet =
+                    paint::Rect::new(area.w * 0.16, area.h * 0.12, area.w * 0.68, area.h * 0.72);
+                if let Some(preview) = preview {
+                    system::settings(&mut canvas, sheet, preview, profiles, active, tokens, faces);
+                }
+            }
+            other => {
+                return Err(RendererError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("unknown system surface {other}"),
+                )))
+            }
+        }
+    }
+    write_png(path, frame.width, frame.height, &rgba)?;
+    let bytes = std::fs::metadata(path)?.len();
+    Ok(Snapshot {
+        width: frame.width,
+        height: frame.height,
+        backend: Backend::Cpu,
+        path: path.to_path_buf(),
+        bytes,
+        note: None,
     })
 }
 

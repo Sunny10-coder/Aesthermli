@@ -1,0 +1,9 @@
+[package]
+name = "aether-settings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+aether-core = { path = "../aether-core" }
+aether-glass = { path = "../aether-glass" }

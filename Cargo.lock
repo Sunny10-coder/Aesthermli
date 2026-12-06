@@ -94,9 +94,15 @@ dependencies = [
  "aether-core",
  "aether-dock",
  "aether-launcher",
+ "aether-processes",
+ "aether-wm",
  "tempfile",
  "windows 0.58.0",
 ]
+
+[[package]]
+name = "aether-processes"
+version = "0.1.0"
 
 [[package]]
 name = "aether-renderer"
@@ -106,14 +112,25 @@ dependencies = [
  "aether-dock",
  "aether-glass",
  "aether-notch",
+ "aether-processes",
+ "aether-settings",
  "aether-ui",
  "aether-widgets",
+ "aether-wm",
  "bytemuck",
  "fontdue",
  "png",
  "pollster",
  "tempfile",
  "wgpu",
+]
+
+[[package]]
+name = "aether-settings"
+version = "0.1.0"
+dependencies = [
+ "aether-core",
+ "aether-glass",
 ]
 
 [[package]]
@@ -127,9 +144,12 @@ dependencies = [
  "aether-launcher",
  "aether-notch",
  "aether-platform",
+ "aether-processes",
  "aether-renderer",
+ "aether-settings",
  "aether-ui",
  "aether-widgets",
+ "aether-wm",
  "pollster",
  "raw-window-handle",
  "winit",
@@ -151,6 +171,10 @@ dependencies = [
  "aether-core",
  "aether-platform",
 ]
+
+[[package]]
+name = "aether-wm"
+version = "0.1.0"
 
 [[package]]
 name = "ahash"

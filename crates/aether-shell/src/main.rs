@@ -307,6 +307,40 @@ fn run(args: Args) -> Result<(), String> {
         let face = SurfaceFace::system(&tokens);
         let want = |name: &str| what == "all" || what == name;
 
+        if matches!(what.as_str(), "tasks" | "snap" | "settings") {
+            let manager = (what == "tasks").then(|| {
+                let mut manager = aether_processes::TaskManager::new(60, std::process::id());
+                manager.update(aether_platform::process_list::snapshot(std::process::id()));
+                std::thread::sleep(std::time::Duration::from_millis(260));
+                manager.update(aether_platform::process_list::snapshot(std::process::id()));
+                manager
+            });
+            let preview = aether_settings::Preview::from_config(&config);
+            let profiles = aether_settings::Profiles::default();
+            let names = profiles.names();
+            let snap = aether_renderer::snapshot_system(
+                &frame,
+                what,
+                manager.as_ref(),
+                Some(&preview),
+                &names,
+                Some(profiles.active()),
+                face.as_ref(),
+                &tokens,
+                path,
+            )
+            .map_err(|e| e.to_string())?;
+            println!(
+                "surface {what} {}×{} · {} · {} bytes · {}",
+                snap.width,
+                snap.height,
+                snap.backend.as_str(),
+                snap.bytes,
+                snap.path.display()
+            );
+            return Ok(());
+        }
+
         let dock = want("dock").then(|| build_dock(&store, &args.pins));
         let notch = want("notch").then(|| build_notch(indexed_entries));
         let engine = want("widgets").then(|| {

@@ -16,8 +16,10 @@ mod unix;
 mod windows;
 
 pub mod input;
+pub mod process_list;
 pub mod sysinfo;
 pub mod windows_now;
+pub mod wm;
 
 #[cfg(windows)]
 pub use windows::{

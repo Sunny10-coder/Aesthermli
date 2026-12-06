@@ -143,11 +143,28 @@ CPU/RAM values from Windows APIs.
 ## Phase 4: System surfaces
 
 Goal: task manager, window manager, control centre, profiles, settings.
-- [ ] Process tree, performance graphs, end-task with confirmation.
-- [ ] Snap layouts, workspaces and edge gestures.
-- [ ] Settings app with live glass preview and profile switching.
+- [x] Process tree, performance graphs, end-task with confirmation.
+- [x] Snap layouts, workspaces and edge gestures.
+- [x] Settings app with live glass preview and profile switching.
 
 Acceptance: a snapped four-window workspace restores; settings change the glass in real time.
+
+Built here: `aether-processes` holds the process tree (parent/child depth, collapse), sorting, a
+60-sample CPU/memory ring and a two-step end-task that refuses protected and vanished processes;
+`aether-wm` defines five snap layouts as exact fractional tiles, workspaces with
+one-window-per-zone assignment and pixel restore, and edge-gesture detection; `aether-settings`
+binds a validated appearance `Preview` to the config and keeps named profiles (Default is
+protected). `aether-platform::process_list` reads the real table (`Toolhelp32` + `GetProcessTimes`
++ `GetProcessMemoryInfo` on Windows, `/proc` elsewhere) and `aether-platform::wm` applies
+placements with `SetWindowPos`. `aether-renderer::system` paints the task sheet with a live CPU
+graph, the snap hint and the settings sheet; `aether-shell --surface tasks|snap|settings`
+renders each headlessly.
+
+Verified here (Linux): 220 tests across 29 binaries, clippy `-D warnings`, `fmt --check`, Windows
+`cargo check --all-targets`, and three 1280×800 PNGs — a task list of real processes with CPU and
+memory, a four-zone snap overlay with the hovered zone accented, and the settings sheet showing
+the accent swatch, material name and active profile. Control centre and profiles UI beyond the
+model are not built yet.
 
 ## Phase 5: Extensibility and shipping
 

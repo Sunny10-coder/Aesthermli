@@ -7,6 +7,8 @@ license.workspace = true
 [dependencies]
 aether-core = { path = "../aether-core" }
 aether-dock = { path = "../aether-dock" }
+aether-processes = { path = "../aether-processes" }
+aether-wm = { path = "../aether-wm" }
 aether-launcher = { path = "../aether-launcher" }
 
 [target.'cfg(windows)'.dependencies]
@@ -26,6 +28,7 @@ windows = { version = "0.58", features = [
     "Win32_System_WinRT_Graphics_Capture",
     "Win32_System_Com",
     "Win32_System_Threading",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_ProcessStatus",
     "Win32_System_SystemInformation",
     "Win32_System_Power",

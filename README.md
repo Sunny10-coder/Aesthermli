@@ -8,10 +8,13 @@ Built around the **Liquid Glass Stage** direction: a near-black stage (`#06080D`
 one translucent plane, a single cyan accent (`#6FD3FF`), 22 px corner radius, and a
 shader where the panel's edge actually bends the wallpaper behind it.
 
-## What is implemented (Phases 1–3)
+## What is implemented (Phases 1–4)
 
 | Area | Status | Proof |
 |---|---|---|
+| Task manager: process tree, CPU history, two-step end-task | Done | `aether-processes` tests, painted sheet |
+| Window manager: snap layouts, workspaces, edge gestures | Done | `aether-wm` tests, painted overlay |
+| Settings: validated glass preview, profiles | Done | `aether-settings` tests, painted sheet |
 | Smart dock: pins, running groups, focus, attention, magnification, hide rules | Done | `aether-dock` tests, painted snapshot |
 | Dynamic notch: Minimal/Compact/Dual/Expanded, spring morph, activities | Done | `aether-notch` tests, painted snapshot |
 | Widget engine: 72-widget catalogue, visible/due polling, real metrics | Done | `aether-widgets` tests; Win32 + `/proc` providers |
