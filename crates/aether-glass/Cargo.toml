@@ -1,0 +1,14 @@
+[package]
+name = "aether-glass"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+aether-core = { path = "../aether-core" }
+bytemuck.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+naga = { version = "0.19", features = ["wgsl-in"] }
+tempfile.workspace = true

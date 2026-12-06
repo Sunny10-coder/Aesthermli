@@ -1,0 +1,21 @@
+[package]
+name = "aether-renderer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+aether-core = { path = "../aether-core" }
+aether-dock = { path = "../aether-dock" }
+aether-glass = { path = "../aether-glass" }
+aether-notch = { path = "../aether-notch" }
+aether-ui = { path = "../aether-ui" }
+aether-widgets = { path = "../aether-widgets" }
+fontdue = "0.9"
+bytemuck.workspace = true
+pollster.workspace = true
+png.workspace = true
+wgpu.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

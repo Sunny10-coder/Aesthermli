@@ -1,0 +1,40 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/aether-core",
+    "crates/aether-glass",
+    "crates/aether-indexer",
+    "crates/aether-launcher",
+    "crates/aether-dock",
+    "crates/aether-notch",
+    "crates/aether-widgets",
+    "crates/aether-ui",
+    "crates/aether-files",
+    "crates/aether-renderer",
+    "crates/aether-platform",
+    "crates/aether-shell",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+rusqlite = { version = "0.32", features = ["bundled"] }
+walkdir = "2"
+dirs = "5"
+tempfile = "3"
+bytemuck = { version = "1", features = ["derive"] }
+pollster = "0.4"
+png = "0.17"
+wgpu = "22"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+opt-level = "s"

@@ -1,0 +1,10 @@
+/target
+/dist
+**/*.rs.bk
+*.pdb
+*.ilk
+.DS_Store
+Thumbs.db
+
+# build artefacts for download
+dist/

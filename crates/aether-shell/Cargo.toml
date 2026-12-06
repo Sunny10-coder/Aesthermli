@@ -1,0 +1,20 @@
+[package]
+name = "aether-shell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+aether-core = { path = "../aether-core" }
+aether-dock = { path = "../aether-dock" }
+aether-notch = { path = "../aether-notch" }
+aether-widgets = { path = "../aether-widgets" }
+aether-glass = { path = "../aether-glass" }
+aether-indexer = { path = "../aether-indexer" }
+aether-launcher = { path = "../aether-launcher" }
+aether-renderer = { path = "../aether-renderer" }
+aether-platform = { path = "../aether-platform" }
+aether-ui = { path = "../aether-ui" }
+pollster.workspace = true
+raw-window-handle = "0.6"
+winit = { version = "0.30", features = ["rwh_06"] }

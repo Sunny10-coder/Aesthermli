@@ -1,0 +1,54 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Format check
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test --workspace
+      - name: Headless surface snapshot
+        run: cargo run -p aether-shell -- --data target/demo-profile --snapshot target/demo-surface.png --width 1280 --height 800
+
+  build-windows:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Tests on Windows
+        run: cargo test --workspace
+      - name: Release build
+        run: cargo build --release -p aether-shell
+      - name: Stage artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target/release/aether-shell.exe dist/AETHER.exe
+          (Get-FileHash dist/AETHER.exe -Algorithm SHA256).Hash.ToLower() + "  AETHER.exe" |
+            Set-Content -Encoding ascii dist/SHA256SUMS.txt
+          cargo metadata --format-version 1 --no-deps > dist/cargo-sbom.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aether-windows-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
