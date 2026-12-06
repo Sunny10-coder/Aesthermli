@@ -169,8 +169,29 @@ model are not built yet.
 ## Phase 5: Extensibility and shipping
 
 Goal: extensions, automation, installer and signed release pipeline.
-- [ ] Extension manifest/SDK, out-of-process plugin host with timeouts.
-- [ ] Automation triggers/actions with execution history.
-- [ ] Installer, uninstaller, updater verification, SBOM and checksums in CI.
+- [x] Extension manifest/SDK, out-of-process plugin host with timeouts.
+- [x] Automation triggers/actions with execution history.
+- [x] Installer, uninstaller, updater verification, SBOM and checksums in CI.
 
 Acceptance: a sample extension installs, runs and is removed without touching core stability.
+
+Built here: `aether-ext` validates `aether-extension.toml` (id, semver-ish version, entry inside the
+extension folder, known capabilities, 100–30000 ms timeout) and runs plugins as separate processes
+over one JSON object per line, with a reader thread, `recv_timeout`, kill-on-timeout, a 1 MiB output
+cap and `run_command` refused without the `run_commands` capability. The same crate holds a
+dependency-free SHA-256 plus `SHA256SUMS` writing and verification, and the `aether-sums` binary
+(`sum`/`verify`) is the one tool releases, the updater and CI share. `aether-automation` is a pure
+engine: five trigger kinds, four action kinds, per-rule cooldown, run deduplication, a bounded
+history ring and a side-effect-free `preview`. `extensions/sample-ping` is the reference extension.
+Shipping: `scripts/sbom.py` writes a deterministic CycloneDX 1.5 SBOM (318 components, workspace
+packages tagged) and `scripts/aether.iss` is the Inno Setup template (Start-menu entry, optional
+start-with-Windows task, uninstaller, data folder preserved). `scripts/build.ps1` and the CI
+`release` job build the binary, SBOM and sums, compile the installer and upload all four artifacts.
+
+Verified here (Linux): 236 tests across 35 binaries, including the sample extension installing
+into a temp folder, answering `ping`, shutting down and being removed; clippy `-D warnings`,
+`fmt --check`, `cargo check --all-targets --target x86_64-pc-windows-gnu`; the SBOM generated
+twice byte-identically; `aether-sums` accepted a good file and exited 1 on a tampered one. The
+installer has not been compiled (no Windows/Inno Setup here) and signing needs a certificate.
+Control-centre and profile UIs beyond Phase 4 are still absent.
+

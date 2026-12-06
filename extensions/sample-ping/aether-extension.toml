@@ -1,0 +1,7 @@
+id = "org.aether.ping"
+name = "Sample Ping"
+version = "1.0.0"
+entry = "plugin.sh"
+description = "Reference extension: answers every request with pong."
+capabilities = ["notify"]
+timeout_ms = 2000

@@ -35,9 +35,22 @@ Portable mode reads and writes everything under a folder you choose:
 
 ## Install and remove
 
-There is no MSI installer yet. Deploy by copying the executable and, if you want
-start-with-Windows behaviour, a shortcut in `shell:startup`. Remove by deleting the
-binary and `%APPDATA%\Aether`.
+`scripts/aether.iss` is the Inno Setup 6 template used by the CI release job. It
+installs `AETHER.exe`, `SHA256SUMS.txt`, the SBOM and the docs under
+`%ProgramFiles%\AETHER OS`, adds Start-menu and optional start-with-Windows entries,
+and registers an uninstaller in Apps & Features. Build it with:
+
+```powershell
+choco install innosetup -y
+ISCC.exe /DAppVersion=0.1.0 /DSourceDir="$PWD\dist" scripts\aether.iss
+```
+
+The installer has not been compiled on a Windows host in this repository; CI
+compiles it on `windows-latest`. Uninstalling removes the program files but keeps
+`%APPDATA%\Aether` (profile, index, history); delete that folder to remove all data.
+
+Without the installer, deploy by copying the executable and, if you want
+start-with-Windows behaviour, a shortcut in `shell:startup`.
 
 Start-with-Windows is a preference in `aether.toml`; the tray/shortcut that acts on
 it ships with a later phase.
@@ -62,11 +75,14 @@ from Linux, install llvm-mingw (or any mingw-w64 toolchain), export
 
 ## Verify a download
 
-`scripts/build.ps1` writes `dist\SHA256SUMS.txt`. Compare with:
+`scripts/build.ps1` writes `dist\SHA256SUMS.txt` and `dist\sbom.cdx.json`. Verify a
+download with the same tool releases and the updater use:
 
 ```powershell
-Get-FileHash .\AETHER.exe -Algorithm SHA256
+cargo run --release -p aether-ext --bin aether-sums -- verify .\SHA256SUMS.txt .\AETHER.exe
 ```
+
+or by hand with `Get-FileHash .\AETHER.exe -Algorithm SHA256`.
 
 Unsigned binaries trigger SmartScreen. See `SECURITY.md` before distributing; a
 release pipeline with code signing is Phase 5.

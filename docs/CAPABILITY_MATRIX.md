@@ -24,9 +24,9 @@ Status is about this repository right now, not the ambition in `PLAN.md`.
 | Window manager, snap layouts, workspaces | Phase 4 | — |
 | Dock / dynamic notch / 72 widgets | Phase 3 | — |
 | Control centre, profiles, settings UI | Phase 4 | tokens + config exist |
-| Extension SDK and sandboxed host | Phase 5 | — |
-| Automation triggers/actions | Phase 5 | — |
-| Installer, updater, signing, SBOM/checksums | Phase 5; build script emits checksums and a cargo SBOM today | `scripts/build.ps1` |
+| Extension SDK and sandboxed host | Phase 5 | `aether-ext`: manifest validation, per-process host with timeouts, `run_commands` gate |
+| Automation triggers/actions | Phase 5 | `aether-automation`: 5 triggers, 4 actions, cooldown, bounded history |
+| Installer, updater, signing, SBOM/checksums | Phase 5 | Inno Setup template, deterministic CycloneDX SBOM, `aether-sums` in `scripts/build.ps1` and CI; signing needs a certificate |
 | 8 MB executable target | Not measured; release profile is size-tuned (`lto`, `opt-level="s"`, strip) | `Cargo.toml` |
 
 ## Verification performed in this build

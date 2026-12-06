@@ -8,13 +8,16 @@ Built around the **Liquid Glass Stage** direction: a near-black stage (`#06080D`
 one translucent plane, a single cyan accent (`#6FD3FF`), 22 px corner radius, and a
 shader where the panel's edge actually bends the wallpaper behind it.
 
-## What is implemented (Phases 1–4)
+## What is implemented (Phases 1–5)
 
 | Area | Status | Proof |
 |---|---|---|
 | Task manager: process tree, CPU history, two-step end-task | Done | `aether-processes` tests, painted sheet |
 | Window manager: snap layouts, workspaces, edge gestures | Done | `aether-wm` tests, painted overlay |
 | Settings: validated glass preview, profiles | Done | `aether-settings` tests, painted sheet |
+| Extensions: manifest SDK, out-of-process host, timeouts, sample | Done | `aether-ext` tests + end-to-end sample |
+| Automation: five triggers, four actions, cooldown, history | Done | `aether-automation` tests |
+| Shipping: installer template, SBOM, `SHA256SUMS`, CI release job | Written, not built here | `scripts/aether.iss`, `scripts/sbom.py`, `aether-sums` |
 | Smart dock: pins, running groups, focus, attention, magnification, hide rules | Done | `aether-dock` tests, painted snapshot |
 | Dynamic notch: Minimal/Compact/Dual/Expanded, spring morph, activities | Done | `aether-notch` tests, painted snapshot |
 | Widget engine: 72-widget catalogue, visible/due polling, real metrics | Done | `aether-widgets` tests; Win32 + `/proc` providers |
@@ -90,4 +93,7 @@ hardcodes a second palette.
   and live capture backdrop. The dock, notch, 72 widgets, task manager and window
   manager are planned, not present. The panel has never run on Windows here, so
   hotkey timing, DWM compositing and capture behaviour are unverified at runtime.
-- Builds are unsigned. See `docs/SECURITY.md` before distribution.
+- Builds are unsigned, and the Inno Setup installer (`scripts/aether.iss`) has not
+  been compiled here because no Windows host or Inno Setup is available. CI builds
+  it on `windows-latest`; signing needs a certificate. See `docs/SECURITY.md`
+  before distribution.
