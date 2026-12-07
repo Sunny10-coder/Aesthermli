@@ -41,9 +41,9 @@ pub fn present(
     let hwnd = HWND(hwnd.get() as *mut core::ffi::c_void);
 
     // GDI wants BGRA; the compositor produces RGBA. `needed` is a multiple of
-    // four, so each chunk is exactly one pixel on every supported toolchain.
+    // four, so `as_chunks` is exact and drops nothing.
     let mut pixels = Vec::with_capacity(needed);
-    for pixel in rgba[..needed].chunks(4) {
+    for pixel in rgba[..needed].as_chunks::<4>().0 {
         pixels.extend_from_slice(&[pixel[2], pixel[1], pixel[0], 0xFF]);
     }
 
