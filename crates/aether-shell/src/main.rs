@@ -20,6 +20,8 @@ use aether_renderer::{snapshot_with_ui, BackendPolicy, SurfaceFace};
 use aether_ui::Shell;
 use std::path::PathBuf;
 
+mod ambient;
+mod desktop;
 mod window;
 use std::process::ExitCode;
 

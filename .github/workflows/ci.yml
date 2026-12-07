@@ -82,7 +82,7 @@ jobs:
           if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "first-frame smoke timed out" }
           Copy-Item "$env:APPDATA\Aether\logs\aether.log" "diag/aether-smoke.log" -ErrorAction SilentlyContinue
           if ($p.ExitCode -ne 0) { throw "first-frame smoke exited $($p.ExitCode)" }
-          & scripts\verify-first-frame.ps1 -Report $report -Label "shell"
+          & scripts\verify-first-frame.ps1 -Report $report -Label "shell" -RequireDesktop
 
       - name: Install Inno Setup
         run: choco install innosetup --no-progress -y
@@ -111,7 +111,7 @@ jobs:
           if (-not $run.WaitForExit(120000)) { $run.Kill(); throw "installed binary did not present a frame" }
           Copy-Item "$env:APPDATA\Aether\logs\aether.log" "diag/aether-installed.log" -ErrorAction SilentlyContinue
           if ($run.ExitCode -ne 0) { throw "installed binary exited $($run.ExitCode)" }
-          & scripts\verify-first-frame.ps1 -Report $report -Label "installed"
+          & scripts\verify-first-frame.ps1 -Report $report -Label "installed" -RequireDesktop
 
           $uninstaller = Get-ChildItem (Join-Path $dir "unins*.exe") | Select-Object -First 1
           if (-not $uninstaller) { throw "uninstaller missing" }

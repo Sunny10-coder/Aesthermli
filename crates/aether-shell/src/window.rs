@@ -54,14 +54,20 @@ pub fn run(options: Options) -> Result<(), String> {
     let smoke = handler.smoke.clone();
     let result = event_loop.run_app(&mut handler).map_err(|e| e.to_string());
     if let Some(path) = smoke {
+        let desktop = match handler.desktop.as_ref() {
+            Some(desktop) if desktop.framed() => " desktop=presented",
+            Some(_) => " desktop=no-frame",
+            None => " desktop=unavailable",
+        };
         let report = if handler.smoke_framed {
             format!(
-                "first frame after {} ms ({})\n",
+                "first frame after {} ms ({}){}\n",
                 handler.smoke_start.elapsed().as_millis(),
-                if handler.software { "software" } else { "gpu" }
+                if handler.software { "software" } else { "gpu" },
+                desktop
             )
         } else {
-            "no frame within the smoke deadline\n".to_string()
+            format!("no frame within the smoke deadline{desktop}\n")
         };
         let _ = std::fs::write(&path, &report);
         diagnostics::log(
@@ -102,6 +108,8 @@ struct Handler {
     needs_overlay: bool,
     needs_paint: bool,
     cursor: PhysicalPosition<f64>,
+    /// The desktop windows: dock strip and notch card.
+    desktop: Option<crate::desktop::Desktop>,
     mods: winit::keyboard::ModifiersState,
     scale: f32,
     size: PhysicalSize<u32>,
@@ -137,6 +145,7 @@ impl Handler {
             needs_overlay: true,
             needs_paint: true,
             cursor: PhysicalPosition::new(0.0, 0.0),
+            desktop: None,
             mods: winit::keyboard::ModifiersState::empty(),
             scale: 1.0,
             size: PhysicalSize::new(1, 1),
@@ -493,9 +502,56 @@ impl ApplicationHandler for Handler {
         }
         // Show once on start so the surface can be inspected immediately.
         self.summon();
+
+        // The dock and notch are separate always-on-top windows; if the event
+        // loop refuses them the launcher still works.
+        let material = self.material();
+        match crate::desktop::Desktop::create(event_loop, self.tokens, material) {
+            Some(desktop) => {
+                diagnostics::log(Level::Info, "desktop layer: dock and notch windows created");
+                desktop.dock_window().request_redraw();
+                desktop.card_window().request_redraw();
+                self.desktop = Some(desktop);
+            }
+            None => {
+                diagnostics::log(
+                    Level::Warn,
+                    "desktop layer unavailable; dock and notch disabled",
+                );
+                eprintln!("aether: desktop layer unavailable; dock and notch disabled");
+            }
+        }
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        let panel_material = self.material();
+        if let Some(desktop) = &mut self.desktop {
+            if desktop.contains(id) {
+                match event {
+                    WindowEvent::RedrawRequested => desktop.redraw(id, panel_material),
+                    WindowEvent::Resized(size) => desktop.resize(id, size),
+                    WindowEvent::CursorMoved { position, .. } => {
+                        desktop.cursor = position;
+                    }
+                    WindowEvent::MouseInput {
+                        state: ElementState::Pressed,
+                        button: MouseButton::Left,
+                        ..
+                    } => {
+                        let position = desktop.cursor;
+                        if let Some(plan) = desktop.pointer(id, position) {
+                            desktop.apply(plan);
+                        }
+                    }
+                    WindowEvent::CloseRequested => event_loop.exit(),
+                    _ => {}
+                }
+                event_loop.set_control_flow(ControlFlow::WaitUntil(
+                    Instant::now() + Duration::from_millis(200),
+                ));
+                return;
+            }
+        }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::RedrawRequested => {
@@ -574,10 +630,21 @@ impl ApplicationHandler for Handler {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(desktop) = &mut self.desktop {
+            desktop.tick();
+        }
         if self.smoke.is_some() {
-            if self.smoke_framed || self.smoke_start.elapsed().as_secs() >= 20 {
+            let desktop_ready = match &self.desktop {
+                Some(desktop) => desktop.framed(),
+                None => true,
+            };
+            if (self.smoke_framed && desktop_ready) || self.smoke_start.elapsed().as_secs() >= 20 {
                 event_loop.exit();
                 return;
+            }
+            if let Some(desktop) = &self.desktop {
+                desktop.dock_window().request_redraw();
+                desktop.card_window().request_redraw();
             }
             event_loop.set_control_flow(ControlFlow::WaitUntil(
                 Instant::now() + Duration::from_millis(100),
@@ -678,7 +745,7 @@ fn shell_key(event: &KeyEvent, ctrl: bool) -> Option<Key> {
 }
 
 /// Windows-only window wiring, with no-op fallbacks so the crate builds anywhere.
-mod platform {
+pub(crate) mod platform {
     use super::*;
 
     #[cfg(windows)]
@@ -698,6 +765,13 @@ mod platform {
             aether_platform::apply_overlay_styles(handle(window));
             aether_platform::exclude_from_capture(handle(window));
             aether_platform::set_click_through(handle(window), true);
+        }
+
+        /// The desktop windows take clicks and must appear in screenshots, so
+        /// they get the styles without the capture exclusion or click-through.
+        pub fn prepare_desktop(window: &Window) {
+            aether_platform::set_dpi_awareness();
+            aether_platform::apply_overlay_styles(handle(window));
         }
 
         pub fn scale(window: &Window) -> f32 {
@@ -729,6 +803,7 @@ mod platform {
         use super::*;
 
         pub fn prepare(_window: &Window) {}
+        pub fn prepare_desktop(_window: &Window) {}
         pub fn scale(window: &Window) -> f32 {
             window.scale_factor() as f32
         }

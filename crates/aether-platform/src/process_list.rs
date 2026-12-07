@@ -11,6 +11,12 @@ pub fn snapshot(self_pid: u32) -> Snapshot {
     imp::snapshot(self_pid)
 }
 
+/// Ends a process. The task manager's two-step confirmation decides *whether*
+/// to call this; the platform decides how.
+pub fn terminate(pid: u32) -> std::io::Result<()> {
+    imp::terminate(pid)
+}
+
 #[cfg(not(windows))]
 mod imp {
     use super::*;
@@ -102,6 +108,19 @@ mod imp {
             memory_bytes,
             threads,
         })
+    }
+
+    pub fn terminate(pid: u32) -> std::io::Result<()> {
+        // No libc dependency here: SIGTERM through the system `kill`.
+        let status = std::process::Command::new("kill")
+            .arg("-TERM")
+            .arg(pid.to_string())
+            .status()?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(std::io::Error::other(format!("kill -TERM {pid} failed")))
+        }
     }
 
     pub fn snapshot(_self_pid: u32) -> Snapshot {
@@ -228,6 +247,17 @@ mod imp {
             } else {
                 counters.WorkingSetSize as u64
             }
+        }
+    }
+
+    pub fn terminate(pid: u32) -> std::io::Result<()> {
+        use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+        unsafe {
+            let handle = OpenProcess(PROCESS_TERMINATE, false, pid)
+                .map_err(|e| std::io::Error::other(e.message()))?;
+            let ended = TerminateProcess(handle, 1);
+            let _ = CloseHandle(handle);
+            ended.map_err(|e| std::io::Error::other(e.message()))
         }
     }
 
