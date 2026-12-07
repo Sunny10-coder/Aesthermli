@@ -6,8 +6,15 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
   test:
+    name: test (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -19,6 +26,8 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ci-${{ matrix.os }}
       - name: Format check
         run: cargo fmt --all --check
       - name: Clippy
@@ -27,106 +36,114 @@ jobs:
         run: cargo test --workspace
       - name: Headless surface snapshot
         run: cargo run -p aether-shell -- --data target/demo-profile --snapshot target/demo-surface.png --width 1280 --height 800
+      - name: Diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-diagnostics-${{ matrix.os }}-${{ github.sha }}
+          path: |
+            target/demo-surface.png
+            target/demo-profile/logs/
+          retention-days: 7
+          if-no-files-found: ignore
 
-  build-windows:
+  # One Windows job owns the release build. It used to exist twice (build-windows
+  # and release), which built the same binary on two runners for one result.
+  windows-package:
+    name: windows-package
     needs: test
     runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Tests on Windows
-        run: cargo test --workspace
+        with:
+          shared-key: ci-windows-release
+
       - name: Release build
         run: cargo build --release -p aether-shell
-      - name: Stage artifacts
-        shell: pwsh
+
+      - name: Stage payload
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
+          New-Item -ItemType Directory -Force -Path diag | Out-Null
           Copy-Item target/release/aether-shell.exe dist/AETHER.exe
           python scripts/sbom.py --output dist/sbom.cdx.json
           cargo run --release -q -p aether-ext --bin aether-sums -- sum dist
           cargo run --release -q -p aether-ext --bin aether-sums -- verify dist/SHA256SUMS.txt dist/AETHER.exe
+
       - name: First-frame smoke (native window)
-        shell: pwsh
         run: |
-          $report = "$env:RUNNER_TEMP\first-frame.txt"
-          $p = Start-Process -FilePath "dist\AETHER.exe" -ArgumentList "--smoke",$report -PassThru
+          $report = Join-Path $PWD "diag/first-frame.txt"
+          $p = Start-Process -FilePath "dist\AETHER.exe" -ArgumentList "--smoke",("`"$report`"") -PassThru
           if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "first-frame smoke timed out" }
-          if (Test-Path $report) { Get-Content $report }
+          Copy-Item "$env:APPDATA\Aether\logs\aether.log" "diag/aether-smoke.log" -ErrorAction SilentlyContinue
           if ($p.ExitCode -ne 0) { throw "first-frame smoke exited $($p.ExitCode)" }
-          if (-not (Test-Path $report)) { throw "smoke wrote no report" }
-          if (-not (Select-String -Path $report -Pattern "first frame after")) { throw "smoke reported no frame" }
+          & scripts\verify-first-frame.ps1 -Report $report -Label "shell"
+
       - name: Install Inno Setup
-        shell: pwsh
         run: choco install innosetup --no-progress -y
+
       - name: Build installer
-        shell: pwsh
         run: |
           $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' |
             Select-Object -First 1).Matches.Groups[1].Value
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$version" "/DSourceDir=$PWD\dist" scripts\aether.iss
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$version" "/DSourceDir=$PWD\dist" scripts\aether.iss | Tee-Object -FilePath "diag/innosetup-build.log"
+          if ($LASTEXITCODE -ne 0) { throw "ISCC exited $LASTEXITCODE" }
           if (-not (Test-Path "dist/AETHER-OS-$version-setup.exe")) { throw "installer missing" }
+          cargo run --release -q -p aether-ext --bin aether-sums -- sum dist
+          cargo run --release -q -p aether-ext --bin aether-sums -- verify dist/SHA256SUMS.txt dist/AETHER-OS-$version-setup.exe
+
       - name: Install, first frame and uninstall
-        shell: pwsh
         run: |
           $setup = Get-ChildItem dist/AETHER-OS-*-setup.exe | Select-Object -First 1
           $dir = Join-Path $env:RUNNER_TEMP "AetherInstall"
-          $install = Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=$dir" -PassThru -Wait
+          $log = Join-Path $PWD "diag/install.log"
+          $install = Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/LOG=$log","/DIR=$dir" -PassThru -Wait
           if ($install.ExitCode -ne 0) { throw "installer exited $($install.ExitCode)" }
           if (-not (Test-Path (Join-Path $dir "AETHER.exe"))) { throw "installed AETHER.exe missing" }
-          $report = Join-Path $env:RUNNER_TEMP "installed-first-frame.txt"
-          $run = Start-Process -FilePath (Join-Path $dir "AETHER.exe") -ArgumentList "--smoke",$report -PassThru
+
+          $report = Join-Path $PWD "diag/installed-first-frame.txt"
+          $run = Start-Process -FilePath (Join-Path $dir "AETHER.exe") -ArgumentList "--smoke",("`"$report`"") -PassThru
           if (-not $run.WaitForExit(120000)) { $run.Kill(); throw "installed binary did not present a frame" }
-          if (Test-Path $report) { Get-Content $report }
+          Copy-Item "$env:APPDATA\Aether\logs\aether.log" "diag/aether-installed.log" -ErrorAction SilentlyContinue
           if ($run.ExitCode -ne 0) { throw "installed binary exited $($run.ExitCode)" }
+          & scripts\verify-first-frame.ps1 -Report $report -Label "installed"
+
           $uninstaller = Get-ChildItem (Join-Path $dir "unins*.exe") | Select-Object -First 1
           if (-not $uninstaller) { throw "uninstaller missing" }
-          $uninstall = Start-Process -FilePath $uninstaller.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -PassThru -Wait
+          $uninstall = Start-Process -FilePath $uninstaller.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/LOG=$(Join-Path $PWD 'diag/uninstall.log')" -PassThru -Wait
           if ($uninstall.ExitCode -ne 0) { throw "uninstaller exited $($uninstall.ExitCode)" }
           Start-Sleep -Seconds 2
           if (Test-Path (Join-Path $dir "AETHER.exe")) { throw "AETHER.exe survived the uninstall" }
           Write-Host "install, first frame and uninstall verified"
-      - uses: actions/upload-artifact@v4
+
+      - name: Diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-diagnostics-windows-${{ github.sha }}
+          path: |
+            diag/
+            dist/SHA256SUMS.txt
+            dist/sbom.cdx.json
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
         with:
           name: aether-windows-${{ github.sha }}
-          path: |
-            dist/
+          path: dist/
           retention-days: 7
           if-no-files-found: error
 
-  release:
-    needs: test
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Release build
-        run: cargo build --release -p aether-shell
-      - name: Stage payload
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item target/release/aether-shell.exe dist/AETHER.exe
-          python scripts/sbom.py --output dist/sbom.cdx.json
-          cargo run --release -q -p aether-ext --bin aether-sums -- sum dist
-          cargo run --release -q -p aether-ext --bin aether-sums -- verify dist/SHA256SUMS.txt dist/AETHER.exe
-      - name: Install Inno Setup
-        shell: pwsh
-        run: choco install innosetup --no-progress -y
-      - name: Build installer
-        shell: pwsh
-        run: |
-          $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' |
-            Select-Object -First 1).Matches.Groups[1].Value
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$version" "/DSourceDir=$PWD\dist" scripts\aether.iss
-          if (-not (Test-Path "dist/AETHER-OS-$version-setup.exe")) { throw "installer missing" }
-      - name: Verify installer checksum
-        shell: pwsh
-        run: cargo run --release -q -p aether-ext --bin aether-sums -- sum dist
-      - uses: actions/upload-artifact@v4
+      - name: Upload release artifacts
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
         with:
           name: aether-release-${{ github.sha }}
           path: |
@@ -136,4 +153,3 @@ jobs:
             dist/sbom.cdx.json
           retention-days: 7
           if-no-files-found: error
-

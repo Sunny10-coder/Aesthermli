@@ -258,10 +258,11 @@ impl HotkeyListener {
                         if result.0 <= 0 {
                             break;
                         }
-                        if message.message == WM_HOTKEY && message.wParam.0 as i32 == HOTKEY_ID {
-                            if presses_tx.send(()).is_err() {
-                                break;
-                            }
+                        if message.message == WM_HOTKEY
+                            && message.wParam.0 as i32 == HOTKEY_ID
+                            && presses_tx.send(()).is_err()
+                        {
+                            break;
                         }
                     }
                     let _ = UnregisterHotKey(HWND::default(), HOTKEY_ID);

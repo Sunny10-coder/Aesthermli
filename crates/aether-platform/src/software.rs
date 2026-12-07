@@ -22,7 +22,10 @@ pub fn present(
         GetDC, ReleaseDC, StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
         SRCCOPY,
     };
-    if width == 0 || height == 0 || rgba.len() < (width * height * 4) as usize {
+    let needed = (width as usize)
+        .saturating_mul(height as usize)
+        .saturating_mul(4);
+    if width == 0 || height == 0 || rgba.len() < needed {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "frame does not match its size",
@@ -37,20 +40,23 @@ pub fn present(
     };
     let hwnd = HWND(hwnd.get() as *mut core::ffi::c_void);
 
-    // GDI wants BGRA; the compositor produces RGBA.
-    let mut pixels = Vec::with_capacity(rgba.len());
-    for pixel in rgba.chunks_exact(4) {
+    // GDI wants BGRA; the compositor produces RGBA. `needed` is a multiple of
+    // four, so each chunk is exactly one pixel on every supported toolchain.
+    let mut pixels = Vec::with_capacity(needed);
+    for pixel in rgba[..needed].chunks(4) {
         pixels.extend_from_slice(&[pixel[2], pixel[1], pixel[0], 0xFF]);
     }
 
-    let mut info = BITMAPINFO::default();
-    info.bmiHeader = BITMAPINFOHEADER {
-        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-        biWidth: width as i32,
-        biHeight: -(height as i32),
-        biPlanes: 1,
-        biBitCount: 32,
-        biCompression: BI_RGB.0,
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width as i32,
+            biHeight: -(height as i32),
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
         ..Default::default()
     };
 

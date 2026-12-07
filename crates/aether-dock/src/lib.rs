@@ -84,7 +84,7 @@ impl DockItem {
 pub enum DockAction {
     /// Not running: launch it.
     Launch(String),
-    /// Running and all windows minimized (or behind others): restore the last.
+    /// Running and every window of the app minimized: restore the most recent.
     Restore(String),
     /// Running and focused: minimize every window of the app.
     Minimize(String),

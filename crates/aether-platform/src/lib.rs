@@ -170,6 +170,16 @@ impl Host for DesktopHost {
 }
 
 pub fn launch(target: &str) -> io::Result<()> {
+    // An empty or whitespace-only target is a caller error, not a path: the
+    // shell would otherwise hand `""` to the platform opener, which succeeds on
+    // some desktops (opening the home folder or a file manager) and reports
+    // problems only through `xdg-open`'s exit code on others.
+    if target.trim().is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "empty launch target",
+        ));
+    }
     match classify_target(target) {
         Target::Path(path) => open_path(&path),
         Target::Url(url) => open_url(&url),
@@ -272,6 +282,18 @@ mod tests {
     fn launching_an_empty_program_fails_cleanly() {
         let err = launch("").unwrap_err();
         assert!(err.kind() == io::ErrorKind::InvalidInput || err.kind() == io::ErrorKind::NotFound);
+    }
+
+    /// Pins the empty-target guard: a whitespace-only target must be refused as
+    /// `InvalidInput` before it reaches target classification, whatever the
+    /// platform opener would have done with `""` (CI runners do have
+    /// `xdg-open`, so the classification path could return `Ok` there).
+    #[test]
+    fn whitespace_only_targets_are_refused_before_classification() {
+        for target in ["", " ", "   ", "\t", "\n", " \t\n "] {
+            let err = launch(target).expect_err("an empty target must not launch");
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput, "target {target:?}");
+        }
     }
 
     #[test]
