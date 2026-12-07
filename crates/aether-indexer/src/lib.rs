@@ -47,8 +47,14 @@ pub type Result<T> = std::result::Result<T, IndexError>;
 
 /// Classifies an extension into the launcher's coarse file kinds.
 pub fn classify(path: &std::path::Path, is_dir: bool) -> &'static str {
+    // A macOS application bundle is a directory, not a folder of files.
+    let is_bundle = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("app"))
+        .unwrap_or(false);
     if is_dir {
-        return "folder";
+        return if is_bundle { "app" } else { "folder" };
     }
     let ext = path
         .extension()
@@ -68,7 +74,9 @@ pub fn classify(path: &std::path::Path, is_dir: bool) -> &'static str {
         | "cs" | "rb" | "php" | "sh" | "ps1" | "toml" | "json" | "yaml" | "yml" | "html"
         | "css" | "sql" | "wgsl" => "code",
         "zip" | "7z" | "rar" | "tar" | "gz" | "bz2" | "xz" | "iso" => "archive",
-        "exe" | "msi" | "lnk" | "appx" | "bat" | "cmd" => "app",
+        // Shortcuts that start a program count as programs, not as files to open.
+        "exe" | "msi" | "lnk" | "appx" | "bat" | "cmd" | "msix" | "url" | "website" | "desktop"
+        | "appimage" | "dmg" | "pkg" | "app" => "app",
         _ => "other",
     }
 }
@@ -87,5 +95,18 @@ mod tests {
         assert_eq!(classify(Path::new("a.exe"), false), "app");
         assert_eq!(classify(Path::new("a.unknownext"), false), "other");
         assert_eq!(classify(Path::new("folder"), true), "folder");
+    }
+
+    #[test]
+    fn shortcuts_and_bundles_are_applications() {
+        assert_eq!(classify(Path::new("Firefox.desktop"), false), "app");
+        assert_eq!(classify(Path::new("app.AppImage"), false), "app");
+        assert_eq!(classify(Path::new("site.url"), false), "app");
+        assert_eq!(
+            classify(Path::new("/Applications/Safari.app"), true),
+            "app",
+            "a macOS bundle is a program, not a folder"
+        );
+        assert_eq!(classify(Path::new("notes.app"), false), "app");
     }
 }

@@ -3,8 +3,10 @@
 //! Everything that more than one surface needs lives here: where files live, how
 //! preferences are stored, and what the product looks like.
 
+pub mod commandline;
 pub mod config;
 pub mod db;
+pub mod diagnostics;
 pub mod motion;
 pub mod tokens;
 

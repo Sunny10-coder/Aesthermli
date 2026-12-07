@@ -55,6 +55,22 @@ fn sample_extension_installs_runs_and_is_removed() {
     assert_eq!(result["pong"], true);
     assert_eq!(result["extension"], "sample-ping");
     assert_eq!(host.requests(), 1);
+
+    // A secret in the host's environment must not reach the plugin process.
+    std::env::set_var("AETHER_ISOLATION_PROBE", "must-not-leak");
+    let env = host
+        .call("env", serde_json::json!({}))
+        .expect("plugin answers");
+    assert_eq!(
+        env["leaked"], false,
+        "the host environment was inherited by the plugin"
+    );
+    assert!(
+        env["vars"].as_u64().unwrap_or_default() < 20,
+        "plugin sees only the variables the host passes on, got {:?}",
+        env["vars"]
+    );
+    std::env::remove_var("AETHER_ISOLATION_PROBE");
     host.shutdown();
 
     remove(&root);

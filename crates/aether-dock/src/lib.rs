@@ -174,6 +174,9 @@ impl DockModel {
             }
         }
         self.items.retain(|i| i.pinned || i.is_running());
+        // Immersive is derived from the enumerated windows, never set by hand:
+        // one full-screen window hides the strip even without auto-hide.
+        self.immersive_app_running = windows.iter().any(|w| w.fullscreen);
         // Focus is recorded from the platform, never inferred: an app is focused
         // only when its window is the foreground one. Attention follows the
         // documented rule — any visible, unfocused window lights the swatch.
@@ -425,6 +428,31 @@ mod tests {
             !dock.visible(true),
             "a full-screen game hides it even on hover"
         );
+    }
+
+    #[test]
+    fn a_full_screen_window_from_the_platform_hides_the_dock() {
+        let mut dock = DockModel::default();
+        assert!(dock.visible(true), "without auto-hide the dock shows");
+
+        let mut full = window(1, "game", 0);
+        full.fullscreen = true;
+        dock.sync_running(std::slice::from_ref(&full), Some(1));
+        assert!(dock.immersive_app_running, "derived from the window list");
+        assert!(!dock.visible(true), "full screen hides it on hover");
+
+        dock.sync_running(&[window(1, "game", 0)], Some(1));
+        assert!(!dock.immersive_app_running, "cleared with the window");
+        assert!(dock.visible(true), "the dock returns at the edge");
+    }
+
+    #[test]
+    fn a_full_screen_window_does_not_raise_an_attention_swatch() {
+        let mut dock = DockModel::default();
+        let mut full = window(1, "video", 0);
+        full.fullscreen = true;
+        dock.sync_running(&[full], None);
+        assert!(!dock.items[0].needs_attention);
     }
 
     #[test]

@@ -10,6 +10,7 @@
 //! borderless glass panel summoned with a global hotkey. The headless modes stay,
 //! so CI can index, query and render a snapshot without a display.
 
+use aether_core::diagnostics::{self, Diagnostics, Level};
 use aether_core::{Config, Paths, Store};
 use aether_glass::{material_for, MaterialId};
 use aether_indexer::{scan::Cancellation, Indexer};
@@ -34,6 +35,7 @@ struct Args {
     pins: Vec<PathBuf>,
     activate_first: bool,
     interactive: bool,
+    smoke: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Option<Args>, String> {
@@ -49,6 +51,7 @@ fn parse_args() -> Result<Option<Args>, String> {
         pins: Vec::new(),
         activate_first: false,
         interactive: false,
+        smoke: None,
     };
     let mut iter = std::env::args().skip(1);
     while let Some(arg) = iter.next() {
@@ -91,6 +94,10 @@ fn parse_args() -> Result<Option<Args>, String> {
                 iter.next().ok_or("--pin needs an executable path")?,
             )),
             "--window" => args.interactive = true,
+            "--smoke" => {
+                args.smoke = Some(PathBuf::from(iter.next().ok_or("--smoke needs a path")?));
+                args.interactive = true;
+            }
             "--help" | "-h" => return Ok(None),
             other => return Err(format!("unknown argument: {other}")),
         }
@@ -178,6 +185,7 @@ Usage:
 Options:
   --activate   open the first result through the desktop host
   --window     run the interactive glass window (default with no other mode)
+  --smoke <f>  open the window, present one frame, write <f>, exit
   -h, --help   show this help"
 }
 
@@ -197,6 +205,7 @@ fn main() -> ExitCode {
     match run(args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
+            diagnostics::log(Level::Error, format!("run failed: {message}"));
             eprintln!("aether-shell: {message}");
             ExitCode::FAILURE
         }
@@ -213,6 +222,25 @@ fn run(args: Args) -> Result<(), String> {
         Some(root) => Paths::portable(root),
         None => Paths::resolve(),
     };
+    // The log lives beside the profile so a GUI build (no console) still leaves
+    // evidence of what happened. A failure to open it must not stop the shell.
+    match Diagnostics::open(&paths.data_dir) {
+        Ok(diagnostics) => {
+            let log_path = diagnostics.path().display().to_string();
+            diagnostics::install(diagnostics);
+            diagnostics::install_panic_hook();
+            diagnostics::log(
+                Level::Info,
+                format!(
+                    "aether-shell {} starting · profile {} · log {}",
+                    env!("CARGO_PKG_VERSION"),
+                    paths.data_dir.display(),
+                    log_path
+                ),
+            );
+        }
+        Err(e) => eprintln!("aether-shell: diagnostics log unavailable: {e}"),
+    }
     let config = Config::load_or_create(&paths).map_err(|e| e.to_string())?;
     config.validate().map_err(|e| e.to_string())?;
     let store = Store::open(&paths.database_file()).map_err(|e| e.to_string())?;
@@ -442,6 +470,13 @@ fn run(args: Args) -> Result<(), String> {
         let hotkey = match aether_platform::input::Hotkey::parse(&config.general.hotkey) {
             Ok(hotkey) => hotkey,
             Err(e) => {
+                diagnostics::log(
+                    Level::Warn,
+                    format!(
+                        "hotkey {:?} is invalid ({e}), falling back to Alt+Space",
+                        config.general.hotkey
+                    ),
+                );
                 eprintln!(
                     "aether-shell: hotkey {:?} is invalid ({e}), using Alt+Space",
                     config.general.hotkey
@@ -449,11 +484,19 @@ fn run(args: Args) -> Result<(), String> {
                 aether_platform::input::Hotkey::ALT_SPACE
             }
         };
+        diagnostics::log(
+            Level::Info,
+            format!(
+                "window mode · material {} · hotkey {} · tray on",
+                config.appearance.material, config.general.hotkey
+            ),
+        );
         println!("aether: store {}", paths.database_file().display());
         return window::run(window::Options {
             data_dir: args.data_dir.clone(),
             material: args.material.clone(),
             hotkey,
+            smoke: args.smoke.clone(),
         });
     }
     Ok(())

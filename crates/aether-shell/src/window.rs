@@ -5,6 +5,7 @@
 //! what a click anywhere outside the panel amounts to. While hidden the window is
 //! click-through and absent from the taskbar, so the desktop is untouched.
 
+use aether_core::diagnostics::{self, Level};
 use aether_core::{Config, Paths, Store, Tokens};
 use aether_glass::reference::Frame;
 use aether_glass::{material_for, MaterialId};
@@ -35,6 +36,8 @@ pub struct Options {
     pub data_dir: Option<std::path::PathBuf>,
     pub material: Option<String>,
     pub hotkey: Hotkey,
+    /// `--smoke`: create the window, present one frame, write the result and exit.
+    pub smoke: Option<std::path::PathBuf>,
 }
 
 /// Starts the event loop. Returns when the loop exits.
@@ -47,7 +50,33 @@ pub fn run(options: Options) -> Result<(), String> {
     let store = Store::open(&paths.database_file()).map_err(|e| e.to_string())?;
     let event_loop = EventLoop::new().map_err(|e| format!("no windowing system: {e}"))?;
     let mut handler = Handler::new(store, config, options);
-    event_loop.run_app(&mut handler).map_err(|e| e.to_string())
+    handler.attach_tray(paths.data_dir.join("logs").join("aether.log"));
+    let smoke = handler.smoke.clone();
+    let result = event_loop.run_app(&mut handler).map_err(|e| e.to_string());
+    if let Some(path) = smoke {
+        let report = if handler.smoke_framed {
+            format!(
+                "first frame after {} ms ({})\n",
+                handler.smoke_start.elapsed().as_millis(),
+                if handler.software { "software" } else { "gpu" }
+            )
+        } else {
+            "no frame within the smoke deadline\n".to_string()
+        };
+        let _ = std::fs::write(&path, &report);
+        diagnostics::log(
+            if handler.smoke_framed {
+                Level::Info
+            } else {
+                Level::Error
+            },
+            format!("smoke: {}", report.trim()),
+        );
+        if !handler.smoke_framed {
+            return Err("first-frame smoke failed".into());
+        }
+    }
+    result
 }
 
 struct Handler {
@@ -58,6 +87,12 @@ struct Handler {
     tokens: Tokens,
     face: Option<SurfaceFace>,
     presenter: Option<Presenter>,
+    /// Set when the GPU surface refused to start and GDI paints instead.
+    software: bool,
+    software_overlay: Option<(u32, u32, Vec<u8>)>,
+    software_refused: bool,
+    tray: Option<aether_platform::tray::Tray>,
+    tray_events: Option<std::sync::mpsc::Receiver<aether_platform::tray::TrayEvent>>,
     window: Option<Arc<Window>>,
     hotkey: Option<aether_platform::HotkeyListener>,
     presses: Option<std::sync::mpsc::Receiver<()>>,
@@ -72,11 +107,17 @@ struct Handler {
     size: PhysicalSize<u32>,
     /// Rows the user has summoned; kept for the footer and the layout.
     requests: u64,
+    smoke: Option<std::path::PathBuf>,
+    smoke_start: Instant,
+    smoke_framed: bool,
 }
 
 impl Handler {
     fn new(store: Store, config: Config, options: Options) -> Handler {
+        let smoke = options.smoke.clone();
         Handler {
+            tray: None,
+            tray_events: None,
             store,
             config,
             options,
@@ -84,6 +125,9 @@ impl Handler {
             tokens: Tokens::default(),
             face: None,
             presenter: None,
+            software: false,
+            software_overlay: None,
+            software_refused: false,
             window: None,
             hotkey: None,
             presses: None,
@@ -97,6 +141,9 @@ impl Handler {
             scale: 1.0,
             size: PhysicalSize::new(1, 1),
             requests: 0,
+            smoke,
+            smoke_start: Instant::now(),
+            smoke_framed: false,
         }
     }
 
@@ -124,6 +171,21 @@ impl Handler {
 
     fn panel_frame(&self) -> Frame {
         Frame::window(self.size.width.max(1), self.size.height.max(1))
+    }
+
+    /// Adds the notification-area icon; without it the hotkey still works.
+    fn attach_tray(&mut self, log_path: std::path::PathBuf) {
+        match aether_platform::tray::Tray::spawn(log_path) {
+            Ok((tray, events)) => {
+                diagnostics::log(Level::Info, "tray icon added");
+                self.tray = Some(tray);
+                self.tray_events = Some(events);
+            }
+            Err(e) => {
+                diagnostics::log(Level::Warn, format!("tray unavailable: {e}"));
+                eprintln!("aether: tray unavailable: {e}");
+            }
+        }
     }
 
     fn summon(&mut self) {
@@ -233,9 +295,12 @@ impl Handler {
 
     /// Rebuilds the overlay texture from the shell model.
     fn compose_overlay(&mut self) {
-        let Some((width, height)) = self.presenter.as_ref().map(|p| p.size()) else {
-            return;
+        let size = match self.presenter.as_ref() {
+            Some(presenter) => presenter.size(),
+            None if self.software => (self.size.width.max(1), self.size.height.max(1)),
+            None => return,
         };
+        let (width, height) = size;
         let layout = self.layout();
         self.shell.set_viewport(layout.rows_visible);
         let frame = self.shell.frame();
@@ -252,6 +317,8 @@ impl Handler {
         }
         if let Some(presenter) = &mut self.presenter {
             presenter.set_overlay(&rgba, width, height);
+        } else {
+            self.software_overlay = Some((width, height, rgba));
         }
     }
 
@@ -290,6 +357,10 @@ impl Handler {
             self.compose_overlay();
             self.needs_overlay = false;
         }
+        if self.presenter.is_none() {
+            self.paint_software();
+            return;
+        }
         self.refresh_backdrop();
         let frame = self.panel_frame();
         let material = self.material();
@@ -299,7 +370,60 @@ impl Handler {
         };
         if let Err(e) = presenter.render(&frame, material, &tokens) {
             eprintln!("aether: frame failed: {e}");
+        } else {
+            self.smoke_framed = true;
         }
+    }
+
+    /// The GDI fallback: render the material and the overlay on the CPU, then
+    /// hand the pixels to the software presenter.
+    fn paint_software(&mut self) {
+        let Some(window) = self.window.clone() else {
+            return;
+        };
+        if !self.software {
+            return;
+        }
+        let Some((width, height, overlay)) = self.software_overlay.take() else {
+            return;
+        };
+        let mut rgba = aether_renderer::render_cpu(&self.panel_frame(), self.material());
+        if rgba.len() == overlay.len() {
+            for (dst, src) in rgba
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(overlay.as_chunks::<4>().0)
+            {
+                let alpha = src[3] as u32;
+                if alpha == 0 {
+                    continue;
+                }
+                for channel in 0..3 {
+                    dst[channel] = ((src[channel] as u32 * alpha
+                        + dst[channel] as u32 * (255 - alpha))
+                        / 255) as u8;
+                }
+                dst[3] = 255;
+            }
+        }
+        match aether_platform::software::present(&*window, width, height, &rgba) {
+            Ok(()) => {
+                self.software_refused = false;
+                self.smoke_framed = true;
+            }
+            Err(e) => {
+                if !self.software_refused {
+                    self.software_refused = true;
+                    diagnostics::log(
+                        Level::Warn,
+                        format!("software presenter refused a frame: {e}"),
+                    );
+                    eprintln!("aether: software presenter refused a frame: {e}");
+                }
+            }
+        }
+        self.software_overlay = Some((width, height, overlay));
     }
 }
 
@@ -334,7 +458,22 @@ impl ApplicationHandler for Handler {
             match Presenter::new(Arc::clone(&window), size.width.max(1), size.height.max(1)) {
                 Ok(presenter) => Some(presenter),
                 Err(e) => {
+                    diagnostics::log(Level::Warn, format!("GPU surface unavailable: {e}"));
                     eprintln!("aether: GPU surface unavailable: {e}");
+                    if cfg!(windows) {
+                        self.software = true;
+                        window.set_transparent(false);
+                        diagnostics::log(
+                            Level::Info,
+                            "falling back to the GDI software presenter (no blur or refraction)",
+                        );
+                        eprintln!("aether: using software rendering (no glass blur)");
+                    } else {
+                        diagnostics::log(
+                            Level::Error,
+                            "no software presenter on this platform; the panel will stay blank",
+                        );
+                    }
                     None
                 }
             };
@@ -435,6 +574,35 @@ impl ApplicationHandler for Handler {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.smoke.is_some() {
+            if self.smoke_framed || self.smoke_start.elapsed().as_secs() >= 20 {
+                event_loop.exit();
+                return;
+            }
+            event_loop.set_control_flow(ControlFlow::WaitUntil(
+                Instant::now() + Duration::from_millis(100),
+            ));
+        }
+        let mut tray_show = false;
+        let mut tray_quit = false;
+        if let Some(events) = &self.tray_events {
+            while let Ok(event) = events.try_recv() {
+                match event {
+                    aether_platform::tray::TrayEvent::Show => tray_show = true,
+                    aether_platform::tray::TrayEvent::Quit => tray_quit = true,
+                }
+            }
+        }
+        if tray_quit {
+            diagnostics::log(Level::Info, "quit from the tray");
+            self.tray = None;
+            event_loop.exit();
+            return;
+        }
+        if tray_show {
+            self.summon();
+            event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + CAPTURE_INTERVAL));
+        }
         let mut pending = 0;
         if let Some(presses) = &self.presses {
             while presses.try_recv().is_ok() {
@@ -596,6 +764,7 @@ mod tests {
                     data_dir: None,
                     material: None,
                     hotkey: Hotkey::ALT_SPACE,
+                    smoke: None,
                 },
             )
         };

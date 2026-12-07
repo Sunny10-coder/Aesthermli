@@ -17,7 +17,9 @@ mod windows;
 
 pub mod input;
 pub mod process_list;
+pub mod software;
 pub mod sysinfo;
+pub mod tray;
 pub mod windows_now;
 pub mod wm;
 
@@ -127,18 +129,26 @@ pub fn classify_target(target: &str) -> Target {
     if path.exists() {
         return Target::Path(path);
     }
-    // No whitespace means a bare executable name, e.g. `calc.exe` or `code`.
-    if !trimmed.contains(char::is_whitespace) {
+    // Quotes are honoured here: an application installed under a path with a
+    // space (or a desktop entry quoting its Exec) must reach the program intact.
+    let mut tokens = aether_core::commandline::split(trimmed);
+    if tokens.is_empty() {
+        return Target::Path(PathBuf::from(trimmed));
+    }
+    let program = tokens.remove(0);
+    if tokens.is_empty() {
+        let quoted = PathBuf::from(&program);
+        if quoted.exists() {
+            return Target::Path(quoted);
+        }
         return Target::Command {
-            program: trimmed.to_string(),
+            program,
             args: Vec::new(),
         };
     }
-    let mut parts = trimmed.split_whitespace();
-    let program = parts.next().unwrap_or_default().to_string();
     Target::Command {
         program,
-        args: parts.map(|s| s.to_string()).collect(),
+        args: tokens,
     }
 }
 
@@ -238,6 +248,24 @@ mod tests {
             }
         );
         assert_eq!(classify_target("  "), Target::Path(PathBuf::new()));
+    }
+
+    #[test]
+    fn keeps_a_quoted_program_path_and_its_arguments_apart() {
+        assert_eq!(
+            classify_target("\"/opt/My App/studio\" --flag \"a b\""),
+            Target::Command {
+                program: "/opt/My App/studio".into(),
+                args: vec!["--flag".into(), "a b".into()],
+            }
+        );
+        assert_eq!(
+            classify_target("'C:\\Program Files\\Tool\\tool.exe' --help"),
+            Target::Command {
+                program: "C:\\Program Files\\Tool\\tool.exe".into(),
+                args: vec!["--help".into()],
+            }
+        );
     }
 
     #[test]
