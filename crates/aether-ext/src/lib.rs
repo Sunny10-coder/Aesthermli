@@ -254,6 +254,28 @@ fn child_environment() -> Vec<(String, String)> {
         .collect()
 }
 
+/// The command that starts a plugin entry.
+///
+/// A native executable is started directly. On Windows a `.cmd` or `.bat`
+/// entry cannot be started by `CreateProcess`, so it runs through `cmd.exe`,
+/// the same way the user would start it; on Unix a script's shebang does that
+/// job and the entry runs as it is.
+fn launch_command(entry: &std::path::Path) -> Command {
+    #[cfg(windows)]
+    {
+        let script = entry
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"));
+        if script {
+            let mut command = Command::new("cmd.exe");
+            command.arg("/D").arg("/S").arg("/C").arg(entry);
+            return command;
+        }
+    }
+    Command::new(entry)
+}
+
 /// A running plugin process.
 pub struct PluginHost {
     child: Child,
@@ -269,7 +291,7 @@ pub struct PluginHost {
 impl PluginHost {
     pub fn spawn(extension: &Extension, root: &std::path::Path) -> Result<PluginHost, HostError> {
         let entry = resolve_entry(extension, root)?;
-        let mut command = Command::new(&entry);
+        let mut command = launch_command(&entry);
         command
             .current_dir(root)
             .stdin(Stdio::piped())
@@ -441,13 +463,20 @@ pub fn verify(sums: &str, path: &str, bytes: &[u8]) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    /// A plugin entry is a native executable the platform can start: a script
+    /// with a shebang on Unix, a batch file on Windows.
+    #[cfg(windows)]
+    const ENTRY: &str = "plugin.cmd";
+    #[cfg(not(windows))]
+    const ENTRY: &str = "plugin.sh";
+
     fn write_manifest(
         root: &std::path::Path,
         entry_body: &str,
         manifest: &str,
     ) -> std::path::PathBuf {
         std::fs::create_dir_all(root).unwrap();
-        let entry = root.join("plugin.sh");
+        let entry = root.join(ENTRY);
         std::fs::write(&entry, entry_body).unwrap();
         #[cfg(unix)]
         {
@@ -459,28 +488,54 @@ mod tests {
         path
     }
 
+    /// A plugin entry that starts and then exits: enough for manifest tests.
+    #[cfg(windows)]
+    fn idle_plugin() -> &'static str {
+        "@echo off\r\n"
+    }
+    #[cfg(not(windows))]
+    fn idle_plugin() -> &'static str {
+        "#!/bin/sh\n"
+    }
+
     /// A plugin that answers every request with {"id": <same>, "result": ...}.
+    #[cfg(not(windows))]
     fn echo_plugin() -> &'static str {
         "#!/bin/sh\nwhile IFS= read -r line; do\n  id=$(printf '%s' \"$line\" | sed -n 's/.*\"id\":\\([0-9]*\\).*/\\1/p')\n  printf '{\"id\":%s,\"result\":\"pong\"}\\n' \"$id\"\ndone\n"
     }
+    #[cfg(windows)]
+    fn echo_plugin() -> &'static str {
+        "@echo off\r\nsetlocal enabledelayedexpansion\r\n:read\r\nset \"line=\"\r\nset /p \"line=\"\r\nif not defined line exit /b 0\r\nset \"id=\"\r\nfor /f \"tokens=2 delims=:,\" %%a in (\"!line!\") do set \"id=%%a\"\r\necho {\"id\":!id!,\"result\":\"pong\"}\r\ngoto read\r\n"
+    }
 
+    #[cfg(not(windows))]
     fn sleepy_plugin() -> &'static str {
         "#!/bin/sh\nsleep 5\n"
     }
+    #[cfg(windows)]
+    fn sleepy_plugin() -> &'static str {
+        "@echo off\r\nping -n 6 127.0.0.1 >nul\r\n"
+    }
 
-    const GOOD: &str = r#"
+    fn good_manifest(timeout_ms: u64) -> String {
+        format!(
+            r#"
 id = "com.example.ping"
 name = "Ping"
 version = "1.0.0"
-entry = "plugin.sh"
+entry = "{ENTRY}"
 capabilities = ["notify"]
-timeout_ms = 800
-"#;
+timeout_ms = {timeout_ms}
+"#
+        )
+    }
+
+    const TIMEOUT_MS: u64 = 800;
 
     #[test]
     fn manifest_validates_and_resolves_capabilities() {
         let dir = std::env::temp_dir().join(format!("aether-ext-{}", std::process::id()));
-        let path = write_manifest(&dir, "#!/bin/sh\n", GOOD);
+        let path = write_manifest(&dir, idle_plugin(), &good_manifest(TIMEOUT_MS));
         let text = std::fs::read_to_string(&path).unwrap();
         let ext = validate(&text, &dir).unwrap();
         assert_eq!(ext.manifest.id, "com.example.ping");
@@ -490,25 +545,26 @@ timeout_ms = 800
     #[test]
     fn manifests_that_escape_the_folder_or_name_bad_values_are_rejected() {
         let dir = std::env::temp_dir().join(format!("aether-ext-bad-{}", std::process::id()));
-        write_manifest(&dir, "#!/bin/sh\n", GOOD);
+        let good = good_manifest(TIMEOUT_MS);
+        write_manifest(&dir, idle_plugin(), &good);
         let cases = [
-            GOOD.replace("com.example.ping", "Bad Id!"),
-            GOOD.replace("1.0.0", "beta"),
-            GOOD.replace("timeout_ms = 800", "timeout_ms = 5"),
-            GOOD.replace("plugin.sh", "../evil.sh"),
-            GOOD.replace("notify", "root_access"),
+            good.replace("com.example.ping", "Bad Id!"),
+            good.replace("1.0.0", "beta"),
+            good.replace(&format!("timeout_ms = {TIMEOUT_MS}"), "timeout_ms = 5"),
+            good.replace(ENTRY, "../evil.sh"),
+            good.replace("notify", "root_access"),
         ];
         for text in cases {
             assert!(validate(&text, &dir).is_err(), "should reject: {text}");
         }
-        let missing = GOOD.replace("plugin.sh", "absent.sh");
+        let missing = good.replace(ENTRY, "absent.sh");
         assert!(validate(&missing, &dir).is_err());
     }
 
     #[test]
     fn host_round_trips_requests() {
         let dir = std::env::temp_dir().join(format!("aether-ext-echo-{}", std::process::id()));
-        let path = write_manifest(&dir, echo_plugin(), GOOD);
+        let path = write_manifest(&dir, echo_plugin(), &good_manifest(TIMEOUT_MS));
         let text = std::fs::read_to_string(&path).unwrap();
         let ext = validate(&text, &dir).unwrap();
         let mut host = PluginHost::spawn(&ext, &dir).unwrap();
@@ -521,13 +577,13 @@ timeout_ms = 800
     #[test]
     fn hung_plugin_times_out_and_is_killed() {
         let dir = std::env::temp_dir().join(format!("aether-ext-slow-{}", std::process::id()));
-        let path = write_manifest(&dir, sleepy_plugin(), GOOD);
+        let path = write_manifest(&dir, sleepy_plugin(), &good_manifest(TIMEOUT_MS));
         let text = std::fs::read_to_string(&path).unwrap();
         let ext = validate(&text, &dir).unwrap();
         let mut host = PluginHost::spawn(&ext, &dir).unwrap();
         let started = std::time::Instant::now();
         match host.call("ping", serde_json::json!({})) {
-            Err(HostError::Timeout(ms)) => assert_eq!(ms, 800),
+            Err(HostError::Timeout(ms)) => assert_eq!(ms, TIMEOUT_MS),
             other => panic!("expected a timeout, got {other:?}"),
         }
         assert!(started.elapsed() < std::time::Duration::from_secs(3));
@@ -536,7 +592,7 @@ timeout_ms = 800
     #[test]
     fn ungranted_capabilities_are_refused_before_the_plugin_runs() {
         let dir = std::env::temp_dir().join(format!("aether-ext-cap-{}", std::process::id()));
-        let path = write_manifest(&dir, echo_plugin(), GOOD);
+        let path = write_manifest(&dir, echo_plugin(), &good_manifest(TIMEOUT_MS));
         let text = std::fs::read_to_string(&path).unwrap();
         let ext = validate(&text, &dir).unwrap();
         let mut host = PluginHost::spawn(&ext, &dir).unwrap();
