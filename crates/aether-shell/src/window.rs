@@ -434,6 +434,17 @@ impl Handler {
         }
         self.software_overlay = Some((width, height, overlay));
     }
+
+    /// A pending repaint must not wait for the next input event: on a machine
+    /// nobody touches, that event never comes and the window stays blank.
+    fn schedule_paint(&mut self) {
+        if self.needs_paint && self.shown {
+            if let Some(window) = &self.window {
+                window.request_redraw();
+            }
+            self.needs_paint = false;
+        }
+    }
 }
 
 impl ApplicationHandler for Handler {
@@ -573,8 +584,10 @@ impl ApplicationHandler for Handler {
                 self.needs_paint = true;
             }
             WindowEvent::Focused(false) => {
-                // A click on anything else is the dismissal gesture.
-                if self.shown {
+                // A click on anything else is the dismissal gesture. The smoke
+                // check runs on a machine nobody attends, so it keeps the panel
+                // up until its frame has been presented.
+                if self.shown && self.smoke.is_none() {
                     self.hide();
                 }
             }
@@ -616,12 +629,7 @@ impl ApplicationHandler for Handler {
             }
             _ => {}
         }
-        if self.needs_paint && self.shown {
-            if let Some(window) = &self.window {
-                window.request_redraw();
-            }
-            self.needs_paint = false;
-        }
+        self.schedule_paint();
         event_loop.set_control_flow(if self.shown {
             ControlFlow::WaitUntil(Instant::now() + CAPTURE_INTERVAL)
         } else {
@@ -633,6 +641,7 @@ impl ApplicationHandler for Handler {
         if let Some(desktop) = &mut self.desktop {
             desktop.tick();
         }
+        self.schedule_paint();
         if self.smoke.is_some() {
             let desktop_ready = match &self.desktop {
                 Some(desktop) => desktop.framed(),
@@ -641,6 +650,9 @@ impl ApplicationHandler for Handler {
             if (self.smoke_framed && desktop_ready) || self.smoke_start.elapsed().as_secs() >= 20 {
                 event_loop.exit();
                 return;
+            }
+            if let Some(window) = &self.window {
+                window.request_redraw();
             }
             if let Some(desktop) = &self.desktop {
                 desktop.dock_window().request_redraw();
