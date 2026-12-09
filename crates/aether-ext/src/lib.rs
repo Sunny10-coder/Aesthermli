@@ -260,16 +260,32 @@ fn child_environment() -> Vec<(String, String)> {
 /// entry cannot be started by `CreateProcess`, so it runs through `cmd.exe`,
 /// the same way the user would start it; on Unix a script's shebang does that
 /// job and the entry runs as it is.
+#[cfg(windows)]
+fn is_extension(entry: &std::path::Path, wanted: &str) -> bool {
+    entry
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(wanted))
+}
+
 fn launch_command(entry: &std::path::Path) -> Command {
     #[cfg(windows)]
     {
-        let script = entry
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"));
+        let script = is_extension(entry, "cmd") || is_extension(entry, "bat");
         if script {
             let mut command = Command::new("cmd.exe");
             command.arg("/D").arg("/S").arg("/C").arg(entry);
+            return command;
+        }
+        if is_extension(entry, "ps1") {
+            let mut command = Command::new("powershell.exe");
+            command
+                .arg("-NoProfile")
+                .arg("-NonInteractive")
+                .arg("-ExecutionPolicy")
+                .arg("Bypass")
+                .arg("-File")
+                .arg(entry);
             return command;
         }
     }
@@ -466,9 +482,16 @@ mod tests {
     /// A plugin entry is a native executable the platform can start: a script
     /// with a shebang on Unix, a batch file on Windows.
     #[cfg(windows)]
-    const ENTRY: &str = "plugin.cmd";
+    const ENTRY: &str = "plugin.ps1";
     #[cfg(not(windows))]
     const ENTRY: &str = "plugin.sh";
+
+    /// Timeout for the interactive tests: PowerShell takes a moment to start,
+    /// so a round trip gets more room than the kill test needs.
+    #[cfg(windows)]
+    const CALL_TIMEOUT_MS: u64 = 10_000;
+    #[cfg(not(windows))]
+    const CALL_TIMEOUT_MS: u64 = 800;
 
     fn write_manifest(
         root: &std::path::Path,
@@ -491,7 +514,7 @@ mod tests {
     /// A plugin entry that starts and then exits: enough for manifest tests.
     #[cfg(windows)]
     fn idle_plugin() -> &'static str {
-        "@echo off\r\n"
+        "# exits immediately\r\n"
     }
     #[cfg(not(windows))]
     fn idle_plugin() -> &'static str {
@@ -505,7 +528,7 @@ mod tests {
     }
     #[cfg(windows)]
     fn echo_plugin() -> &'static str {
-        "@echo off\r\nsetlocal enabledelayedexpansion\r\n:read\r\nset \"line=\"\r\nset /p \"line=\"\r\nif not defined line exit /b 0\r\nset \"id=\"\r\nfor /f \"tokens=2 delims=:,\" %%a in (\"!line!\") do set \"id=%%a\"\r\necho {\"id\":!id!,\"result\":\"pong\"}\r\ngoto read\r\n"
+        "$ErrorActionPreference = 'Stop'\r\n$out = [Console]::Out\r\nwhile ($null -ne ($line = [Console]::In.ReadLine())) {\r\n  if ($line -match '\"id\"\\s*:\\s*(\\d+)') {\r\n    $out.WriteLine('{\"id\":' + $Matches[1] + ',\"result\":\"pong\"}')\r\n    $out.Flush()\r\n  }\r\n}\r\n"
     }
 
     #[cfg(not(windows))]
@@ -514,7 +537,7 @@ mod tests {
     }
     #[cfg(windows)]
     fn sleepy_plugin() -> &'static str {
-        "@echo off\r\nping -n 6 127.0.0.1 >nul\r\n"
+        "Start-Sleep -Seconds 5\r\n"
     }
 
     fn good_manifest(timeout_ms: u64) -> String {
@@ -564,7 +587,7 @@ timeout_ms = {timeout_ms}
     #[test]
     fn host_round_trips_requests() {
         let dir = std::env::temp_dir().join(format!("aether-ext-echo-{}", std::process::id()));
-        let path = write_manifest(&dir, echo_plugin(), &good_manifest(TIMEOUT_MS));
+        let path = write_manifest(&dir, echo_plugin(), &good_manifest(CALL_TIMEOUT_MS));
         let text = std::fs::read_to_string(&path).unwrap();
         let ext = validate(&text, &dir).unwrap();
         let mut host = PluginHost::spawn(&ext, &dir).unwrap();
@@ -592,7 +615,7 @@ timeout_ms = {timeout_ms}
     #[test]
     fn ungranted_capabilities_are_refused_before_the_plugin_runs() {
         let dir = std::env::temp_dir().join(format!("aether-ext-cap-{}", std::process::id()));
-        let path = write_manifest(&dir, echo_plugin(), &good_manifest(TIMEOUT_MS));
+        let path = write_manifest(&dir, echo_plugin(), &good_manifest(CALL_TIMEOUT_MS));
         let text = std::fs::read_to_string(&path).unwrap();
         let ext = validate(&text, &dir).unwrap();
         let mut host = PluginHost::spawn(&ext, &dir).unwrap();
