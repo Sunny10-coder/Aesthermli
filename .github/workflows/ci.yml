@@ -121,6 +121,17 @@ jobs:
           if (Test-Path (Join-Path $dir "AETHER.exe")) { throw "AETHER.exe survived the uninstall" }
           Write-Host "install, first frame and uninstall verified"
 
+      - name: Publish smoke report as annotations
+        if: always()
+        shell: pwsh
+        run: |
+          Get-ChildItem diag/*.txt -ErrorAction SilentlyContinue | ForEach-Object {
+            $name = $_.Name
+            Get-Content $_.FullName | Where-Object { $_.Trim() } | ForEach-Object {
+              Write-Host "::error title=$name::$($_)"
+            }
+          }
+
       - name: Diagnostics
         if: always()
         uses: actions/upload-artifact@v4
