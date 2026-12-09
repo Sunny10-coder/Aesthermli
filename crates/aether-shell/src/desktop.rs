@@ -9,6 +9,7 @@
 
 use crate::ambient::{self, Ambient, CardHit, Plan};
 use crate::window::platform;
+use aether_core::diagnostics::{self, Level};
 use aether_core::Tokens;
 use aether_glass::reference::Frame;
 use aether_glass::MaterialId;
@@ -26,7 +27,15 @@ struct Surface {
     presenter: Option<Presenter>,
     size: PhysicalSize<u32>,
     framed: bool,
+    /// The GPU surface is dead and this window paints through GDI instead.
+    software: bool,
+    failures: u32,
+    reported: Option<String>,
+    refused: bool,
 }
+
+/// Frame failures in a row before the GPU surface is dropped for GDI.
+const FALLBACK_AFTER: u32 = 2;
 
 impl Surface {
     fn new(window: Arc<Window>) -> Surface {
@@ -36,11 +45,15 @@ impl Surface {
             presenter: None,
             size,
             framed: false,
+            software: false,
+            failures: 0,
+            reported: None,
+            refused: false,
         }
     }
 
     fn ensure_presenter(&mut self) -> bool {
-        if self.presenter.is_some() {
+        if self.presenter.is_some() || self.software {
             return true;
         }
         match Presenter::new(
@@ -53,10 +66,44 @@ impl Surface {
                 true
             }
             Err(e) => {
+                diagnostics::log(Level::Warn, format!("desktop surface unavailable: {e}"));
                 eprintln!("aether: desktop surface unavailable: {e}");
-                false
+                self.reported = Some(e.clone());
+                self.use_software(&e);
+                self.software
             }
         }
+    }
+
+    fn render_failed(&mut self, error: String) {
+        self.failures += 1;
+        if self.reported.as_deref() != Some(error.as_str()) {
+            diagnostics::log(Level::Warn, format!("desktop GPU frame failed: {error}"));
+            eprintln!("aether: desktop frame failed: {error}");
+            self.reported = Some(error.clone());
+        }
+        if self.failures >= FALLBACK_AFTER {
+            self.use_software(&error);
+        } else {
+            self.window.request_redraw();
+        }
+    }
+
+    /// Drops the dead surface for GDI, so the dock and the card stay visible on
+    /// a machine whose adapter accepts a device but refuses every frame.
+    fn use_software(&mut self, reason: &str) {
+        if self.software || !cfg!(windows) {
+            return;
+        }
+        diagnostics::log(
+            Level::Warn,
+            format!("desktop surface switched to GDI: {reason}"),
+        );
+        self.presenter = None;
+        self.software = true;
+        self.refused = false;
+        self.window.set_transparent(false);
+        self.window.request_redraw();
     }
 
     fn resize(&mut self, size: PhysicalSize<u32>) {
@@ -195,6 +242,28 @@ impl Desktop {
     /// True once both windows have presented a frame.
     pub fn framed(&self) -> bool {
         self.dock.framed && self.card.framed
+    }
+
+    /// Which presenter each window ended up on, for the smoke report.
+    pub fn describe(&self) -> String {
+        let mode = |surface: &Surface| {
+            if surface.software {
+                "gdi"
+            } else if surface.presenter.is_some() {
+                "gpu"
+            } else {
+                "none"
+            }
+        };
+        format!("dock={} notch={}", mode(&self.dock), mode(&self.card))
+    }
+
+    /// The last surface error seen, if any, for the smoke report.
+    pub fn last_error(&self) -> Option<String> {
+        self.dock
+            .reported
+            .clone()
+            .or_else(|| self.card.reported.clone())
     }
 
     /// Paints and presents one of the windows.
@@ -348,15 +417,36 @@ fn present(
     material: MaterialId,
     tokens: &Tokens,
 ) {
-    let Some(presenter) = surface.presenter.as_mut() else {
-        return;
-    };
-    presenter.set_overlay(&rgba, width, height);
     let frame = Frame::window(width, height);
-    let backdrop = Backdrop::procedural(&frame);
-    presenter.set_backdrop(&backdrop);
-    match presenter.render(&frame, material, tokens) {
+    let gpu = match surface.presenter.as_mut() {
+        Some(presenter) => {
+            presenter.set_overlay(&rgba, width, height);
+            let backdrop = Backdrop::procedural(&frame);
+            presenter.set_backdrop(&backdrop);
+            Some(presenter.render(&frame, material, tokens))
+        }
+        None => None,
+    };
+    match gpu {
+        Some(Ok(())) => {
+            surface.framed = true;
+            surface.failures = 0;
+            return;
+        }
+        Some(Err(error)) => surface.render_failed(error),
+        None => {}
+    }
+    if !surface.software {
+        return;
+    }
+    match aether_platform::software::present(&surface.window, width, height, &rgba) {
         Ok(()) => surface.framed = true,
-        Err(e) => eprintln!("aether: desktop frame failed: {e}"),
+        Err(e) => {
+            if !surface.refused {
+                surface.refused = true;
+                diagnostics::log(Level::Warn, format!("desktop software present failed: {e}"));
+                eprintln!("aether: desktop software present failed: {e}");
+            }
+        }
     }
 }

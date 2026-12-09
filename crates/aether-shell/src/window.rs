@@ -59,7 +59,7 @@ pub fn run(options: Options) -> Result<(), String> {
             Some(_) => " desktop=no-frame",
             None => " desktop=unavailable",
         };
-        let report = if handler.smoke_framed {
+        let mut report = if handler.smoke_framed {
             format!(
                 "first frame after {} ms ({}){}\n",
                 handler.smoke_start.elapsed().as_millis(),
@@ -69,6 +69,15 @@ pub fn run(options: Options) -> Result<(), String> {
         } else {
             format!("no frame within the smoke deadline{desktop}\n")
         };
+        if let Some(desktop) = handler.desktop.as_ref() {
+            report.push_str(&format!("surfaces: {}\n", desktop.describe()));
+        }
+        if let Some(error) = handler.desktop.as_ref().and_then(|d| d.last_error()) {
+            report.push_str(&format!("desktop error: {error}\n"));
+        }
+        if let Some(error) = &handler.last_render_error {
+            report.push_str(&format!("panel error: {error}\n"));
+        }
         let _ = std::fs::write(&path, &report);
         diagnostics::log(
             if handler.smoke_framed {
@@ -118,7 +127,13 @@ struct Handler {
     smoke: Option<std::path::PathBuf>,
     smoke_start: Instant,
     smoke_framed: bool,
+    /// Consecutive GPU frame failures; two in a row mean the surface is dead.
+    render_failures: u32,
+    last_render_error: Option<String>,
 }
+
+/// Frame failures in a row before the GPU surface is dropped for GDI.
+const FALLBACK_AFTER: u32 = 2;
 
 impl Handler {
     fn new(store: Store, config: Config, options: Options) -> Handler {
@@ -153,6 +168,8 @@ impl Handler {
             smoke,
             smoke_start: Instant::now(),
             smoke_framed: false,
+            render_failures: 0,
+            last_render_error: None,
         }
     }
 
@@ -374,14 +391,55 @@ impl Handler {
         let frame = self.panel_frame();
         let material = self.material();
         let tokens = self.tokens;
-        let Some(presenter) = &mut self.presenter else {
-            return;
+        let rendered = {
+            let Some(presenter) = &mut self.presenter else {
+                return;
+            };
+            presenter.render(&frame, material, &tokens)
         };
-        if let Err(e) = presenter.render(&frame, material, &tokens) {
-            eprintln!("aether: frame failed: {e}");
-        } else {
-            self.smoke_framed = true;
+        match rendered {
+            Ok(()) => {
+                self.smoke_framed = true;
+                self.render_failures = 0;
+            }
+            Err(error) => self.render_failed(error),
         }
+    }
+
+    /// A dead GPU surface is replaced by GDI rather than leaving the panel blank:
+    /// a runner, a remote session or an older driver can accept an adapter and
+    /// still refuse every frame.
+    fn render_failed(&mut self, error: String) {
+        self.render_failures += 1;
+        if self.last_render_error.as_deref() != Some(error.as_str()) {
+            diagnostics::log(Level::Warn, format!("GPU frame failed: {error}"));
+            eprintln!("aether: frame failed: {error}");
+            self.last_render_error = Some(error.clone());
+        }
+        if self.render_failures >= FALLBACK_AFTER {
+            self.use_software(&error);
+        } else if let Some(window) = &self.window {
+            window.request_redraw();
+        }
+    }
+
+    fn use_software(&mut self, reason: &str) {
+        if self.software || !cfg!(windows) {
+            return;
+        }
+        diagnostics::log(
+            Level::Warn,
+            format!("switching to the GDI presenter: {reason}"),
+        );
+        self.presenter = None;
+        self.software = true;
+        self.software_refused = false;
+        if let Some(window) = &self.window {
+            window.set_transparent(false);
+            window.request_redraw();
+        }
+        self.needs_overlay = true;
+        self.needs_paint = true;
     }
 
     /// The GDI fallback: render the material and the overlay on the CPU, then
