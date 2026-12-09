@@ -11,6 +11,7 @@ pub struct Config {
     pub appearance: Appearance,
     pub launcher: Launcher,
     pub indexing: Indexing,
+    pub desktop: Desktop,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -51,6 +52,28 @@ pub struct Indexing {
     pub follow_symlinks: bool,
     /// Seconds between background refresh passes.
     pub refresh_secs: u64,
+}
+
+/// The desktop layer's own preferences: which surfaces exist and where they sit.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Desktop {
+    /// The always-on-top dock strip.
+    pub dock: bool,
+    /// The notch card at the top of the screen.
+    pub notch: bool,
+    /// `bottom` (above the taskbar) or `top`.
+    pub dock_edge: String,
+}
+
+impl Default for Desktop {
+    fn default() -> Self {
+        Desktop {
+            dock: true,
+            notch: true,
+            dock_edge: "bottom".into(),
+        }
+    }
 }
 
 impl Default for General {
@@ -173,6 +196,11 @@ impl Config {
                 "appearance.accent must be #RRGGBB".into(),
             ));
         }
+        if self.desktop.dock_edge != "bottom" && self.desktop.dock_edge != "top" {
+            return Err(CoreError::Invalid(
+                "desktop.dock_edge must be \"bottom\" or \"top\"".into(),
+            ));
+        }
         for root in &self.indexing.roots {
             if root.as_os_str().is_empty() {
                 return Err(CoreError::Invalid(
@@ -229,6 +257,25 @@ mod tests {
         let cfg = Config::from_toml("[launcher]\nmax_results = 5\n").unwrap();
         assert_eq!(cfg.launcher.max_results, 5);
         assert!(cfg.general.start_with_windows);
+    }
+
+    #[test]
+    fn desktop_section_round_trips_and_validates() {
+        let (_dir, paths) = temp_paths();
+        let mut cfg = Config::default();
+        cfg.desktop.dock_edge = "top".into();
+        cfg.desktop.notch = false;
+        cfg.save(&paths).unwrap();
+
+        let reloaded = Config::load_or_create(&paths).unwrap();
+        assert_eq!(reloaded.desktop.dock_edge, "top");
+        assert!(!reloaded.desktop.notch);
+        assert!(reloaded.desktop.dock);
+        assert!(reloaded.validate().is_ok());
+
+        let mut bad = Config::default();
+        bad.desktop.dock_edge = "left".into();
+        assert!(bad.validate().is_err());
     }
 
     #[test]

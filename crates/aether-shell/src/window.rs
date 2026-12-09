@@ -575,7 +575,12 @@ impl ApplicationHandler for Handler {
         // The dock and notch are separate always-on-top windows; if the event
         // loop refuses them the launcher still works.
         let material = self.material();
-        match crate::desktop::Desktop::create(event_loop, self.tokens, material) {
+        match crate::desktop::Desktop::create(
+            event_loop,
+            self.tokens,
+            material,
+            &self.config.desktop,
+        ) {
             Some(desktop) => {
                 diagnostics::log(Level::Info, "desktop layer: dock and notch windows created");
                 desktop.dock_window().request_redraw();

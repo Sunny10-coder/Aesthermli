@@ -29,6 +29,8 @@ struct Surface {
     framed: bool,
     /// The GPU surface is dead and this window paints through GDI instead.
     software: bool,
+    /// `desktop.dock` / `desktop.notch`: a disabled surface is never drawn or gated on.
+    enabled: bool,
     failures: u32,
     reported: Option<String>,
     refused: bool,
@@ -38,7 +40,7 @@ struct Surface {
 const FALLBACK_AFTER: u32 = 2;
 
 impl Surface {
-    fn new(window: Arc<Window>) -> Surface {
+    fn new(window: Arc<Window>, enabled: bool) -> Surface {
         let size = window.inner_size();
         Surface {
             window,
@@ -46,6 +48,7 @@ impl Surface {
             size,
             framed: false,
             software: false,
+            enabled,
             failures: 0,
             reported: None,
             refused: false,
@@ -142,6 +145,7 @@ impl Desktop {
         event_loop: &ActiveEventLoop,
         tokens: Tokens,
         material: MaterialId,
+        settings: &aether_core::config::Desktop,
     ) -> Option<Desktop> {
         let mut ambient = Ambient::new();
         ambient.tokens = tokens;
@@ -158,13 +162,19 @@ impl Desktop {
         platform::prepare_desktop(&dock);
         let scale = platform::scale(&dock);
 
-        // The work area decides where the strip sits: above the taskbar.
+        // The work area decides where the strip sits: above the taskbar, or
+        // along the top edge when `desktop.dock_edge = "top"`.
+        let top_edge = settings.dock_edge == "top";
         let (width, height) = match platform::work_area(&dock) {
             Some(work) => {
                 let dock_height = (ambient::DOCK_HEIGHT * scale).round() as i32;
                 dock.set_outer_position(PhysicalPosition::new(
                     work.x,
-                    work.y + work.height - dock_height,
+                    if top_edge {
+                        work.y
+                    } else {
+                        work.y + work.height - dock_height
+                    },
                 ));
                 let _ = dock
                     .request_inner_size(PhysicalSize::new(work.width as u32, dock_height as u32));
@@ -193,10 +203,18 @@ impl Desktop {
         platform::prepare_desktop(&card);
 
         let face = SurfaceFace::system(&ambient.tokens);
+        // A disabled surface keeps its window (layout and hit-testing stay simple)
+        // but never shows, never draws and is not part of the first-frame gate.
+        if !settings.dock {
+            dock.set_visible(false);
+        }
+        if !settings.notch {
+            card.set_visible(false);
+        }
         Some(Desktop {
             ambient,
-            dock: Surface::new(Arc::new(dock)),
-            card: Surface::new(Arc::new(card)),
+            dock: Surface::new(Arc::new(dock), settings.dock),
+            card: Surface::new(Arc::new(card), settings.notch),
             face,
             scale,
             material,
@@ -239,15 +257,17 @@ impl Desktop {
         }
     }
 
-    /// True once both windows have presented a frame.
+    /// True once every enabled window has presented a frame.
     pub fn framed(&self) -> bool {
-        self.dock.framed && self.card.framed
+        (self.dock.framed || !self.dock.enabled) && (self.card.framed || !self.card.enabled)
     }
 
     /// Which presenter each window ended up on, for the smoke report.
     pub fn describe(&self) -> String {
         let mode = |surface: &Surface| {
-            if surface.software {
+            if !surface.enabled {
+                "off"
+            } else if surface.software {
                 "gdi"
             } else if surface.presenter.is_some() {
                 "gpu"
@@ -270,7 +290,7 @@ impl Desktop {
     pub fn redraw(&mut self, id: WindowId, material: MaterialId) {
         self.material = material;
         if self.dock.window.id() == id {
-            if !self.dock.ensure_presenter() {
+            if !self.dock.enabled || !self.dock.ensure_presenter() {
                 return;
             }
             self.ambient.refresh_windows();
@@ -296,7 +316,7 @@ impl Desktop {
             return;
         }
         if self.card.window.id() == id {
-            if !self.card.ensure_presenter() {
+            if !self.card.enabled || !self.card.ensure_presenter() {
                 return;
             }
             let (width, height) = self.card.logical(self.scale);
