@@ -52,8 +52,9 @@ compiles it on `windows-latest`. Uninstalling removes the program files but keep
 Without the installer, deploy by copying the executable and, if you want
 start-with-Windows behaviour, a shortcut in `shell:startup`.
 
-Start-with-Windows is a preference in `aether.toml`; the tray/shortcut that acts on
-it ships with a later phase.
+`general.start_with_windows` defaults to true in `aether.toml`. Nothing in
+`aether-shell` reads that flag. The Inno Setup script offers a separate, unchecked
+"Start AETHER OS when Windows starts" shortcut.
 
 ## Run the panel
 

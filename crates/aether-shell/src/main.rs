@@ -87,10 +87,10 @@ fn parse_args() -> Result<Option<Args>, String> {
             }
             "--activate" => args.activate_first = true,
             "--surface" => {
-                args.surface = Some(
-                    iter.next()
-                        .ok_or("--surface needs dock, notch or widgets")?,
-                )
+                args.surface =
+                    Some(iter.next().ok_or(
+                        "--surface needs dock, notch, widgets, all, tasks, snap, or settings",
+                    )?)
             }
             "--pin" => args.pins.push(PathBuf::from(
                 iter.next().ok_or("--pin needs an executable path")?,
@@ -177,15 +177,16 @@ Usage:
   aether-shell                                  open the interactive window (Alt+Space toggles)
   aether-shell --window                         same, explicitly
   aether-shell --snapshot <file.png>            render the glass surface
-      [--material aero_glass] [--width 1280] [--height 800]
+      [--material liquid_glass] [--width 1280] [--height 800]
   aether-shell --index <dir> [--index <dir>]    index real folders
   aether-shell --query <text>                   run one launcher query
-  aether-shell --surface <what> --snapshot f    render the ambient layer
-      dock | notch | widgets | all
+  aether-shell --surface <what> --snapshot <f>  render one painted surface
+      dock | notch | widgets | all | tasks | snap | settings
   aether-shell --data <dir>                     use a portable profile
 
 Options:
   --activate   open the first result through the desktop host
+  --pin <exe>  extra dock pin for a dock or all snapshot
   --window     run the interactive glass window (default with no other mode)
   --smoke <f>  open the window, present one frame, write <f>, exit
   -h, --help   show this help"

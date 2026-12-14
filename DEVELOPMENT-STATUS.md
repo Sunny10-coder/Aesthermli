@@ -1,7 +1,6 @@
 # AETHER OS — development status
 
-Last updated: 2026-12-07. This file separates what has been run from what is
-expected to work. "Verified" means the command was run on this tree and passed.
+Last updated: 2026-12-07. A later `cargo test --workspace` on 2026-12-14 (Rust 1.100.1) passed 267 tests and failed 0. The table below is the 2026-12-07 run. "Verified" means the command was run on this tree and passed.
 
 ## Verified on Linux (headless)
 
