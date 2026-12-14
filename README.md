@@ -1,99 +1,191 @@
 # AETHER OS
 
-A native Windows desktop suite in Rust: a summonable liquid-glass launcher, a real
-file index, an inline calculator and converter, file operations with undo, and one
-GPU glass renderer shared by every surface. No Electron, no WebView2, no Tauri.
+[![CI](https://img.shields.io/github/actions/workflow/status/Sunny10-coder/Aesthermli/ci.yml?branch=main)](https://github.com/Sunny10-coder/Aesthermli/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/github/license/Sunny10-coder/Aesthermli)](LICENSE)
 
-Built around the **Liquid Glass Stage** direction: a near-black stage (`#06080D`),
-one translucent plane, a single cyan accent (`#6FD3FF`), 22 px corner radius, and a
-shader where the panel's edge actually bends the wallpaper behind it.
+AETHER OS is a native desktop suite written in Rust. Press a hotkey, type, and launch an app, open a file, or get a calculator answer. The same program draws a glass launcher, a dock, and a notch on the Windows desktop. It does not use Electron, WebView2, or Tauri.
 
-## What is implemented (Phases 1–5)
+It is for people who drive Windows from the keyboard and want that launcher to stay on the machine: the index, history, and preferences live in a local SQLite file and a TOML config. Linux can build the workspace, run the tests, and write headless PNG snapshots. The window, hotkey, tray, and installer are Windows code paths.
 
-| Area | Status | Proof |
-|---|---|---|
-| Task manager: process tree, CPU history, two-step end-task | Done | `aether-processes` tests, painted sheet |
-| Window manager: snap layouts, workspaces, edge gestures | Done | `aether-wm` tests, painted overlay |
-| Settings: validated glass preview, profiles | Done | `aether-settings` tests, painted sheet |
-| Extensions: manifest SDK, out-of-process host, timeouts, sample | Done | `aether-ext` tests + end-to-end sample |
-| Automation: five triggers, four actions, cooldown, history | Done | `aether-automation` tests |
-| Shipping: installer template, SBOM, `SHA256SUMS`, CI release job | Written, not built here | `scripts/aether.iss`, `scripts/sbom.py`, `aether-sums` |
-| Smart dock: pins, running groups, focus, attention, magnification, hide rules | Done | `aether-dock` tests, painted snapshot |
-| Dynamic notch: Minimal/Compact/Dual/Expanded, spring morph, activities | Done | `aether-notch` tests, painted snapshot |
-| Widget engine: 72-widget catalogue, visible/due polling, real metrics | Done | `aether-widgets` tests; Win32 + `/proc` providers |
-| Ambient render + `--surface dock\|notch\|widgets\|all` | Done | `aether-renderer::surfaces` pixel tests |
-| Config (`aether.toml`, defaults, atomic save, validation, portable mode) | Done | `aether-core` tests |
-| SQLite store: apps, files, favourites, aliases, history, file-op journal | Done | `aether-core` tests |
-| Real filesystem indexer with exclusions, batching, cancellation | Done | `aether-indexer` tests |
-| Installed-app discovery (Start Menu / `.desktop`) | Done | parser tests |
-| Fuzzy search with typos, abbreviations, favourites, frecency | Done | `aether-indexer` tests |
-| Launcher: maths, unit/temperature conversion, commands, aliases | Done | `aether-launcher` tests |
-| Copy/move/rename/delete with conflict policy, cancellation, undo | Done | `aether-files` tests |
-| 12 glass materials, optical model, one WGSL shader | Done | shader validates with naga; reference render tests |
-| wgpu renderer (Direct3D 12 on Windows) + CPU reference fallback | Done | `aether-renderer` tests |
-| Text entry, native text layout, result list, key handling | Done | `aether-ui` tests; UI snapshot |
-| Alt+Space window, click-through, focus dismissal, per-monitor DPI | Written, not run here | `cargo check --target x86_64-pc-windows-gnu` |
-| Windows.Graphics.Capture backdrop into the glass shader | Written, not run here | same |
-| Dock, notch, widgets, task manager, window manager | **Phase 3+** | see `PLAN.md` and `docs/CAPABILITY_MATRIX.md` |
+## Features
 
-The core is verified on Linux CI; Windows-only calls compile for Windows and are
-covered by the Windows workflow, but this repository has not been executed on a
-Windows 11 machine by the author of this build. Treat Windows runtime behaviour as
-unverified until the workflow has run and a signed build is tested on hardware.
+These are in the `aether-shell` binary today:
 
-## Build and run
+- **Launcher.** A borderless, always-on-top panel. The default hotkey is `Alt+Space` (`hotkey` under `[general]` in `aether.toml`). Typing filters the index. `Enter` runs the selection. `Esc` clears, then dismisses. Focus loss hides the panel.
+- **Index and search.** Folders are crawled into SQLite with exclusions, batching, and cancellation. Installed apps come from the Windows Start Menu (`.lnk`, `.exe`) or XDG `.desktop` files. Search is fuzzy (typos and abbreviations) and ranks with favourites and frecency.
+- **Inline answers.** A hand-written parser does arithmetic (`2 + 3 * 4`, `15% of 240`, `= sqrt(144)`) and unit conversion (`10 km to mi`, `100 c to f`, `2 gb in mb`). Nothing is passed to `eval`.
+- **Commands.** `shutdown`, `restart`, `sleep`, `lock`, `task manager`, `settings`, and `control centre`, plus aliases. Shutdown and restart stay behind a confirmation flag in `aether-launcher`.
+- **Glass.** Twelve material presets, one WGSL shader, and a wgpu pass (Direct3D 12 on Windows). If the GPU surface will not present, the shell falls back to a CPU reference image and, on Windows, GDI.
+- **Dock and notch.** Two extra always-on-top windows. Dock clicks focus, minimise, or launch the app behind a tile. The notch card browses a directory, shows the process table (a second click ends a process), or cycles the glass material.
+- **Widgets.** A polling engine over a 72-entry catalogue. Twelve entries read a real metric (CPU, memory, uptime, process count, battery, network, disk, clock, local IP). The other sixty have no provider: they render an em dash and are never sampled.
+- **Snapshots and smoke.** `--snapshot` writes a PNG with no window. `--smoke <file>` opens the window, presents one frame, writes the report, and exits. CI runs both.
+- **Tray, on Windows.** Show AETHER, open the diagnostics log, quit.
+- **Profile.** `aether.toml` (defaults, validation, atomic save) and `aether.db` (apps, files, favourites, aliases, history, file-op journal). `--data <dir>` keeps both under that folder (`config/` and `data/`).
+
+These crates are implemented and tested, and **the shell does not link them**:
+
+- `aether-files` — copy, move, rename, and delete, with conflict policy, cancellation, and an undo journal. Delete is permanent and refuses filesystem roots.
+- `aether-ext` — extension manifests and an out-of-process plugin host (timeout, 1 MiB output cap, `run_commands` gated). `extensions/sample-ping` is the reference plugin. The separate `aether-sums` binary writes and checks `SHA256SUMS` files; CI and `scripts/build.ps1` call it.
+- `aether-automation` — a pure rules engine (five trigger kinds, four action kinds, cooldown, bounded history). No crate outside it calls it.
+- `aether-wm` — snap layouts, workspaces, and edge gestures. The renderer can paint a snap overlay (`--surface snap`). `aether_platform::wm::apply` has no caller in the shell, so live windows are not snapped. Dock focus and minimise do call `wm::focus` and `wm::set_minimized`.
+
+There is no control-centre window. `control centre` is only a launcher keyword. There is no auto-updater. The Inno Setup script does not sign the installer.
+
+## Tech stack
+
+| Piece | Choice |
+|---|---|
+| Language | Rust 2021 (`edition = "2021"` in `Cargo.toml`) |
+| Workspace | 17 crates, one app binary (`aether-shell`) and `aether-sums` |
+| UI | `winit` 0.30, no UI toolkit. Text layout is in `aether-ui` |
+| GPU | `wgpu` 22, WGSL validated with naga |
+| Store | SQLite through `rusqlite` 0.32 with the `bundled` feature |
+| Config | TOML (`toml` 0.8, `serde`) |
+| Windows | `windows` crate in `aether-platform` (hotkey, capture, DWM, tray, process list) |
+| Installer | Inno Setup 6 script at `scripts/aether.iss` |
+| CI | GitHub Actions: `.github/workflows/ci.yml` |
+
+Workspace version: **0.1.0**.
+
+## Prerequisites
+
+- Rust stable. CI installs stable with `dtolnay/rust-toolchain` and the `rustfmt` and `clippy` components. `docs/INSTALL.md` asks for 1.80 or newer.
+- A C compiler and linker. `rusqlite` builds SQLite from C. On Windows that is the MSVC toolchain plus Visual Studio Build Tools ("Desktop development with C++"). On Linux, `gcc` is enough.
+- Windows 10 1809 or newer for the shell. `docs/INSTALL.md` asks for Windows 11 22H2 for the acrylic backdrop, and Windows 10 2004 or newer for `Windows.Graphics.Capture`. Older builds keep the procedural backdrop.
+- No WebView2, .NET, or Node.
+
+## Install, build, and run
+
+From a clone:
 
 ```bash
 cargo test --workspace
-cargo run -p aether-shell                                  # the Alt+Space panel
+cargo run -p aether-shell
 cargo run -p aether-shell -- --index ~/Downloads --query report
 cargo run -p aether-shell -- --snapshot surface.png --width 1280 --height 800
 ```
 
-Press `Alt+Space` to toggle the panel (change it with `hotkey = "Ctrl+Shift+K"` in
-the `[general]` table of `aether.toml`), type to filter, `Enter` to run, `Esc` to
-clear then dismiss. On Windows the same crate produces `aether-shell.exe`:
+The checks CI runs on Ubuntu and Windows:
+
+```bash
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo run -p aether-shell -- --data target/demo-profile --snapshot target/demo-surface.png --width 1280 --height 800
+```
+
+Windows release binary, matching the `windows-package` job and `scripts/build.ps1`:
 
 ```powershell
 cargo build --release -p aether-shell
-.\target\release\aether-shell.exe --snapshot surface.png
+# binary: target\release\aether-shell.exe
+# build.ps1 copies it to dist\AETHER.exe, then writes SHA256SUMS.txt and an SBOM
+powershell -File scripts\build.ps1
 ```
 
-Portable mode keeps config and data next to you: `--data D:\Aether`.
+The CI job also compiles `scripts/aether.iss` with Inno Setup 6:
 
-## Layout
-
-```
-crates/aether-core       config, SQLite store, design tokens
-crates/aether-glass      materials, optics, WGSL shader, reference rasterizer
-crates/aether-indexer    app discovery, filesystem crawl, fuzzy search
-crates/aether-launcher   query routing, maths, ranking, actions
-crates/aether-files      copy/move/rename/delete, conflicts, undo journal
-crates/aether-renderer   wgpu glass pass, text and UI overlay, PNG snapshots
-crates/aether-ui         query field, text layout, result list, key state machine
-crates/aether-platform   OS boundary (Windows APIs, Unix fallbacks)
-crates/aether-shell      binary entry point
+```powershell
+choco install innosetup --no-progress -y
+# AppVersion is read from Cargo.toml (0.1.0)
+& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DAppVersion=0.1.0 /DSourceDir="$PWD\dist" scripts\aether.iss
 ```
 
-## Design system
+Check a checksum with the same tool CI uses:
 
-Tokens live in `crates/aether-core/src/tokens.rs`: stage `#06080D`, raised glass
-`#FFFFFF12`, text `#EDF2F8` (17.9:1 on stage), muted `#9AA6B8`, accent `#6FD3FF`,
-danger `#FF7A7A`, success `#6FE5B0`, radius 22/10, 4 px spacing scale, six type
-steps, two shadow levels. Materials and the shader consume these values; nothing
-hardcodes a second palette.
+```bash
+cargo run --release -q -p aether-ext --bin aether-sums -- verify dist/SHA256SUMS.txt dist/AETHER.exe
+```
+
+Profile paths come from `Paths::resolve()` in `aether-core`:
+
+| | Windows | Linux |
+|---|---|---|
+| Config | `%APPDATA%\Aether\aether.toml` | `$XDG_CONFIG_HOME/Aether/aether.toml` (default `~/.config/Aether/`) |
+| Database | `%APPDATA%\Aether\aether.db` | `$XDG_DATA_HOME/Aether/aether.db` (default `~/.local/share/Aether/`) |
+| Log | `%APPDATA%\Aether\logs\aether.log` | `~/.local/share/Aether/logs/aether.log` |
+
+Portable mode: `aether-shell --data D:\Aether` reads and writes `D:\Aether\config` and `D:\Aether\data`.
+
+## Usage
+
+```text
+aether-shell                                  open the window
+aether-shell --window                         same, explicitly
+aether-shell --snapshot <file.png>            render the launcher
+    [--material liquid_glass] [--width N] [--height N]
+aether-shell --index <dir> [--index <dir>]    index folders
+aether-shell --query <text>                   one launcher query
+aether-shell --activate                       open the first result
+aether-shell --surface <what> --snapshot <f>  dock | notch | widgets | all | tasks | snap | settings
+aether-shell --pin <exe>                      extra dock pin on a dock snapshot
+aether-shell --data <dir>                     portable profile
+aether-shell --smoke <file>                   one frame, then exit
+```
+
+Material ids (from `MaterialId` in `aether-glass`): `crystal_clear`, `liquid_glass`, `frosted_glass`, `dark_obsidian`, `graphite`, `aurora`, `pearl_white`, `midnight_blue`, `titanium`, `transparent_minimal`, `cyber_glass`, `custom`.
+
+| Keys | Result |
+|---|---|
+| `Alt+Space` | Toggle the panel (or the chord in `aether.toml`) |
+| `Esc` | Clear the query, then dismiss |
+| `Enter` | Run the selection, copy an inline answer, or confirm a destructive command |
+| `↑` `↓` `PgUp` `PgDn` | Move the selection |
+| `←` `→` `Home` `End` `Ctrl+←` `Ctrl+→` | Move the caret |
+| Click elsewhere | Focus loss dismisses the panel |
+
+More query examples are in [docs/SHORTCUTS.md](docs/SHORTCUTS.md).
+
+## Design
+
+Tokens live in `crates/aether-core/src/tokens.rs`: stage `#06080D`, raised glass white at 12% alpha, text `#EDF2F8`, muted `#9AA6B8`, accent `#6FD3FF`, danger `#FF7A7A`, success `#6FE5B0`, radii 22 and 10, a 4 px spacing unit. The token tests require text-on-stage contrast above 15:1. `has_legible_text` requires text at 4.5:1 and muted text at 3:1.
+
+```text
+crates/aether-core        config, SQLite, tokens, diagnostics
+crates/aether-glass       12 materials, optics, WGSL, CPU rasterizer
+crates/aether-indexer     app discovery, filesystem crawl, fuzzy search
+crates/aether-launcher    query routing, maths, commands
+crates/aether-files       copy/move/rename/delete (not linked by the shell)
+crates/aether-ui          query field, text layout, result list, key handling
+crates/aether-renderer    wgpu pass, text and UI overlay, PNG snapshots
+crates/aether-platform    Windows APIs and Unix fallbacks
+crates/aether-dock        pins, running groups, magnification, hide rules
+crates/aether-notch       Minimal/Compact/Dual/Expanded spring morph
+crates/aether-widgets     72-entry catalogue and polling engine
+crates/aether-processes   process tree, CPU history, two-step end-task
+crates/aether-wm          snap layouts, workspaces, edge gestures
+crates/aether-settings    glass preview and named profiles
+crates/aether-ext         plugin host and aether-sums
+crates/aether-automation  trigger/action rules (not linked by the shell)
+crates/aether-shell       the binary
+```
+
+## Roadmap
+
+1. Call `aether-files` from the launcher so copy, move, rename, and delete are reachable, still using the conflict policy and the root check.
+2. Load `aether-ext` from the shell, using the existing timeout and capability gate, starting from `extensions/sample-ping`.
+3. Feed launcher, file, and process events into `aether-automation` and run the actions it returns.
+4. Give catalogue widgets that have `metric: None` a real provider, or drop them from the painted board. Wire a notch media activity (`ActivityKind::Media` has no caller in the shell).
+5. Call `aether_platform::wm::apply` from the shell so a snap layout moves real windows, and sign `scripts/aether.iss` (the script has no certificate today).
+
+Longer phase notes are in [PLAN.md](PLAN.md). What has actually been run is in [DEVELOPMENT-STATUS.md](DEVELOPMENT-STATUS.md).
 
 ## Honest limits
 
-- No Windows machine was available to this build: hotkey window, DWM acrylic and
-  capture exclusion are implemented but runtime-unverified.
-- No GPU driver exists on the build machine, so the GPU pass falls back to the CPU
-  reference path; the shader itself is validated by naga, not executed here.
-- Phase 2 ships the interactive Alt+Space panel: window, text entry, result list
-  and live capture backdrop. The dock, notch, 72 widgets, task manager and window
-  manager are planned, not present. The panel has never run on Windows here, so
-  hotkey timing, DWM compositing and capture behaviour are unverified at runtime.
-- Builds are unsigned, and the Inno Setup installer (`scripts/aether.iss`) has not
-  been compiled here because no Windows host or Inno Setup is available. CI builds
-  it on `windows-latest`; signing needs a certificate. See `docs/SECURITY.md`
-  before distribution.
+- The latest `windows-package` job on `main` fails at the first-frame smoke step. The Ubuntu and Windows `cargo test` jobs in that same run passed. See [Actions](https://github.com/Sunny10-coder/Aesthermli/actions/workflows/ci.yml).
+- Interactive behaviour on a physical Windows machine (hotkey timing, multi-monitor placement, DWM blur, dock hit targets) is not something CI can prove. `--smoke` only checks that a frame was presented.
+- Builds are unsigned. SmartScreen will warn on a downloaded installer.
+- Most of the 72-widget catalogue has no data source. The notch does not show a media session.
+- `docs/CAPABILITY_MATRIX.md` records an older Windows cross-check. This environment re-ran `cargo test --workspace` (267 passed, 0 failed), `cargo fmt --all --check`, and `cargo clippy --workspace --all-targets -- -D warnings` on Rust 1.100.1. It did not re-run the Windows cross compile.
+
+## Contributing
+
+Setup, branches, tests, and review are in [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+[MIT](LICENSE). Copyright (c) 2026 AETHER OS contributors.
+
+## Security
+
+Supported versions and private vulnerability reports: [SECURITY.md](SECURITY.md). Local threat notes: [docs/SECURITY.md](docs/SECURITY.md).

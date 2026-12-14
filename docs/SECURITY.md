@@ -35,12 +35,15 @@ The index, history and preferences stay in SQLite and TOML under the user's prof
 - Binaries are unsigned (Phase 5: Authenticode via an HSM-backed certificate).
 - No auto-update yet; update verification will require signed manifests, not a
   plain HTTPS download.
-- Extension plugins do not exist yet; when they do they run out-of-process with
-  timeouts and least privilege, never inside the UI thread.
+- The extension host in `aether-ext` runs plugins out of process with a timeout,
+  an output cap and a `run_commands` capability gate. `aether-shell` does not
+  depend on that crate, so the running app does not load extensions yet. The
+  reference plugin is `extensions/sample-ping`.
 - The SQLite file is not encrypted at rest. If that is required, use BitLocker or
   ship SQLCipher before claiming it.
 
 ## Reporting
 
 Do not open a public issue for a privilege-escalation or capture-leak problem.
-Contact the maintainers privately with a reproduction and affected version.
+Report it through GitHub private vulnerability reporting, as described in
+[SECURITY.md](../SECURITY.md).
