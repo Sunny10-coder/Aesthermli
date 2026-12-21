@@ -1,10 +1,20 @@
 /target
 /dist
+dist/
 **/*.rs.bk
 *.pdb
 *.ilk
+
+# Environment files. This repo does not load them; ignore them anyway.
+.env
+.env.*
+!.env.example
+
+# Local keys, if someone drops one next to a signing experiment.
+*.pem
+*.key
+
+# Logs and OS clutter
+*.log
 .DS_Store
 Thumbs.db
-
-# build artefacts for download
-dist/

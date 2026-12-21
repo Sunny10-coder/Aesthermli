@@ -1,5 +1,7 @@
 # AETHER OS — plan
 
+Phase checklists below are the build log. What the shell does today, and the latest test run, are in [README.md](README.md).
+
 ## Goal and users
 
 A native Windows desktop enhancement suite in the spirit of Raycast, PowerToys, Atlas and a
