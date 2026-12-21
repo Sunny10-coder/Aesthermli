@@ -12,7 +12,7 @@ A native Rust desktop suite (`aether-shell`) aimed at Windows, with Linux tests 
 - System commands, with confirmation required before shutdown or restart.
 - Twelve glass materials, one WGSL shader, a wgpu pass, and a CPU/GDI fallback when the GPU surface will not present.
 - Dock and notch windows. Dock clicks focus, minimise, or launch. The notch card can browse files, end a process on a second click, or cycle the material.
-- Widget polling engine and a 72-entry catalogue. Twelve entries sample real CPU, memory, disk, network, battery, clock, or address metrics. The rest have no provider.
+- Widget polling engine and a 72-entry catalogue. Twelve entries are assigned a metric. CPU, memory, uptime, process count, battery, and network have providers. Disk and clock are implemented on Windows only. Local IP returns unavailable on Windows and Linux. The other sixty entries have no metric.
 - Process-tree model, snap-layout model, and settings profiles. Snap layouts can be painted with `--surface snap`. The shell does not yet call `wm::apply` to move live windows.
 - `aether.toml` with validation and atomic save, portable `--data` profiles, and a diagnostics log.
 - Windows tray menu (show, open log, quit), `--smoke` first-frame report, Inno Setup script, CycloneDX SBOM (`scripts/sbom.py`), and `aether-sums` checksums. CI builds these on `windows-latest`. The installer is unsigned.

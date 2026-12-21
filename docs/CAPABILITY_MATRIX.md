@@ -11,7 +11,7 @@ Status is about this repository right now, not the ambition in `PLAN.md`.
 | Text entry and result list | Done: native layout (wrap/ellipsis/caret), list, key→effect state machine, headless snapshot | `aether-ui`, `aether-renderer::{text,paint,ui}` |
 | Smart dock (pins, running groups, focus, hide rules, magnification) | Done: model + Win32 window enumeration + painted snapshot; Windows runtime unverified | `aether-dock`, `aether-platform::windows_now`, `aether-renderer::surfaces` |
 | Dynamic notch (spring morph, live activities) | Done: state machine and geometry spring + painted snapshot; media session not wired | `aether-notch`, `aether-renderer::surfaces` |
-| Widget engine, 72-widget catalogue | Done: polling engine, real CPU/RAM/uptime/network/battery/disk providers; most catalogue entries await providers | `aether-widgets`, `aether-platform::sysinfo` |
+| Widget engine, 72-widget catalogue | Polling engine. Twelve entries are assigned a metric. CPU, memory, uptime, process count, battery, and network have providers. Disk and clock are Windows-only. Local IP returns unavailable on both platforms. The other 60 entries have `metric: None` | `aether-widgets`, `aether-platform::sysinfo` |
 | Ambient snapshot mode | Done: `--surface dock\|notch\|widgets\|all\|tasks\|snap\|settings` | `aether-shell` |
 | Task manager: process tree, CPU graph, guarded end-task | Done: model + Win32/`proc` providers + painted sheet; Windows runtime unverified | `aether-processes`, `aether-platform::process_list` |
 | Window manager: snap layouts, workspaces, edge gestures | Model + painted overlay. `wm::apply` (`SetWindowPos`) has no caller in the shell | `aether-wm`, `aether-platform::wm` |
@@ -23,7 +23,7 @@ Status is about this repository right now, not the ambition in `PLAN.md`.
 | Snap layouts applied to live windows | Model and painted overlay only | `aether-wm`; `aether_platform::wm::apply` has no caller in `aether-shell` |
 | Control centre UI | Not built | `SystemCommand::ControlCentre` is a launcher keyword; no control-centre surface |
 | Notch media session | Not wired | `ActivityKind::Media` exists; the shell's notch shows an index count |
-| Widgets with no provider | 60 of 72 catalogue entries | `catalog()` sets `metric: None`; those tiles render an em dash and are not sampled |
+| Widgets with no working provider | 60 entries have `metric: None`. Of the 12 assigned metrics, local IP is unavailable everywhere, and disk and clock are unavailable on Linux | `catalog()` and `aether-platform::sysinfo` |
 | Extension SDK and sandboxed host | Library and sample only; `aether-shell` does not depend on it | `aether-ext`: manifest validation, per-process host with timeouts, `run_commands` gate; `extensions/sample-ping` |
 | Automation triggers/actions | Library only; no caller outside the crate | `aether-automation`: 5 triggers, 4 actions, cooldown, bounded history |
 | Installer, updater, signing, SBOM/checksums | Installer script, SBOM, and checksums. No updater binary. Unsigned | Inno Setup template, CycloneDX SBOM, `aether-sums` in `scripts/build.ps1` and CI |

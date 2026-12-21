@@ -17,7 +17,7 @@ These are in the `aether-shell` binary today:
 - **Commands.** `shutdown`, `restart`, `sleep`, `lock`, `task manager`, `settings`, and `control centre`, plus aliases. Shutdown and restart stay behind a confirmation flag in `aether-launcher`.
 - **Glass.** Twelve material presets, one WGSL shader, and a wgpu pass (Direct3D 12 on Windows). If the GPU surface will not present, the shell falls back to a CPU reference image and, on Windows, GDI.
 - **Dock and notch.** Two extra always-on-top windows. Dock clicks focus, minimise, or launch the app behind a tile. The notch card browses a directory, shows the process table (a second click ends a process), or cycles the glass material.
-- **Widgets.** A polling engine over a 72-entry catalogue. Twelve entries read a real metric (CPU, memory, uptime, process count, battery, network, disk, clock, local IP). The other sixty have no provider: they render an em dash and are never sampled.
+- **Widgets.** A polling engine over a 72-entry catalogue. Twelve entries are assigned a metric. CPU, memory, uptime, process count, battery, and network have providers on Linux (`/proc`, `/sys`) and on Windows. Disk and clock have Windows providers only; on Linux they return unavailable. Local IP is assigned but `sysinfo` returns unavailable on both platforms (`adapter enumeration not wired`). The other sixty entries have no metric: they render an em dash and are never sampled.
 - **Snapshots and smoke.** `--snapshot` writes a PNG with no window. `--smoke <file>` opens the window, presents one frame, writes the report, and exits. CI runs both.
 - **Tray, on Windows.** Show AETHER, open the diagnostics log, quit.
 - **Profile.** `aether.toml` (defaults, validation, atomic save) and `aether.db` (apps, files, favourites, aliases, history, file-op journal). `--data <dir>` keeps both under that folder (`config/` and `data/`).
@@ -27,7 +27,8 @@ These crates are implemented and tested, and **the shell does not link them**:
 - `aether-files` — copy, move, rename, and delete, with conflict policy, cancellation, and an undo journal. Delete is permanent and refuses filesystem roots.
 - `aether-ext` — extension manifests and an out-of-process plugin host (timeout, 1 MiB output cap, `run_commands` gated). `extensions/sample-ping` is the reference plugin. The separate `aether-sums` binary writes and checks `SHA256SUMS` files; CI and `scripts/build.ps1` call it.
 - `aether-automation` — a pure rules engine (five trigger kinds, four action kinds, cooldown, bounded history). No crate outside it calls it.
-- `aether-wm` — snap layouts, workspaces, and edge gestures. The renderer can paint a snap overlay (`--surface snap`). `aether_platform::wm::apply` has no caller in the shell, so live windows are not snapped. Dock focus and minimise do call `wm::focus` and `wm::set_minimized`.
+
+`aether-shell` does depend on `aether-wm`, and the renderer paints a snap overlay (`--surface snap`) from `SnapLayout`. What is missing is applying a layout to live windows: `aether_platform::wm::apply` has no caller in the shell. Dock focus and minimise do call `wm::focus` and `wm::set_minimized`.
 
 There is no control-centre window. `control centre` is only a launcher keyword. There is no auto-updater. The Inno Setup script does not sign the installer.
 
@@ -103,7 +104,7 @@ Profile paths come from `Paths::resolve()` in `aether-core`:
 |---|---|---|
 | Config | `%APPDATA%\Aether\aether.toml` | `$XDG_CONFIG_HOME/Aether/aether.toml` (default `~/.config/Aether/`) |
 | Database | `%APPDATA%\Aether\aether.db` | `$XDG_DATA_HOME/Aether/aether.db` (default `~/.local/share/Aether/`) |
-| Log | `%APPDATA%\Aether\logs\aether.log` | `~/.local/share/Aether/logs/aether.log` |
+| Log | `%APPDATA%\Aether\logs\aether.log` | `$XDG_DATA_HOME/Aether/logs/aether.log` (default `~/.local/share/Aether/logs/aether.log`) |
 
 Portable mode: `aether-shell --data D:\Aether` reads and writes `D:\Aether\config` and `D:\Aether\data`.
 
@@ -175,7 +176,7 @@ Longer phase notes are in [PLAN.md](PLAN.md). What has actually been run is in [
 - The latest `windows-package` job on `main` fails at the first-frame smoke step. The Ubuntu and Windows `cargo test` jobs in that same run passed. See [Actions](https://github.com/Sunny10-coder/Aesthermli/actions/workflows/ci.yml).
 - Interactive behaviour on a physical Windows machine (hotkey timing, multi-monitor placement, DWM blur, dock hit targets) is not something CI can prove. `--smoke` only checks that a frame was presented.
 - Builds are unsigned. SmartScreen will warn on a downloaded installer.
-- Most of the 72-widget catalogue has no data source. The notch does not show a media session.
+- Most of the 72-widget catalogue has no data source. Local IP is unavailable on both platforms, and disk and clock are unavailable on Linux. The notch does not show a media session.
 - `docs/CAPABILITY_MATRIX.md` records an older Windows cross-check. This environment re-ran `cargo test --workspace` (267 passed, 0 failed), `cargo fmt --all --check`, and `cargo clippy --workspace --all-targets -- -D warnings` on Rust 1.100.1. It did not re-run the Windows cross compile.
 
 ## Contributing
