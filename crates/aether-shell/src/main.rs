@@ -40,7 +40,7 @@ struct Args {
     smoke: Option<PathBuf>,
 }
 
-fn parse_args() -> Result<Option<Args>, String> {
+fn parse_args(mut iter: impl Iterator<Item = String>) -> Result<Option<Args>, String> {
     let mut args = Args {
         data_dir: None,
         snapshot: None,
@@ -55,7 +55,6 @@ fn parse_args() -> Result<Option<Args>, String> {
         interactive: false,
         smoke: None,
     };
-    let mut iter = std::env::args().skip(1);
     while let Some(arg) = iter.next() {
         match arg.as_str() {
             "--snapshot" => {
@@ -87,10 +86,19 @@ fn parse_args() -> Result<Option<Args>, String> {
             }
             "--activate" => args.activate_first = true,
             "--surface" => {
-                args.surface = Some(
-                    iter.next()
-                        .ok_or("--surface needs dock, notch or widgets")?,
-                )
+                const SURFACES: &[&str] = &[
+                    "dock", "notch", "widgets", "all", "tasks", "snap", "settings",
+                ];
+                let name = iter
+                    .next()
+                    .ok_or_else(|| format!("--surface needs one of: {}", SURFACES.join(", ")))?;
+                if !SURFACES.contains(&name.as_str()) {
+                    return Err(format!(
+                        "unknown --surface {name:?}; expected one of: {}",
+                        SURFACES.join(", ")
+                    ));
+                }
+                args.surface = Some(name);
             }
             "--pin" => args.pins.push(PathBuf::from(
                 iter.next().ok_or("--pin needs an executable path")?,
@@ -181,7 +189,7 @@ Usage:
   aether-shell --index <dir> [--index <dir>]    index real folders
   aether-shell --query <text>                   run one launcher query
   aether-shell --surface <what> --snapshot f    render the ambient layer
-      dock | notch | widgets | all
+      dock | notch | widgets | all | tasks | snap | settings
   aether-shell --data <dir>                     use a portable profile
 
 Options:
@@ -192,7 +200,7 @@ Options:
 }
 
 fn main() -> ExitCode {
-    let args = match parse_args() {
+    let args = match parse_args(std::env::args().skip(1)) {
         Ok(Some(args)) => args,
         Ok(None) => {
             println!("{}", usage());
@@ -502,4 +510,31 @@ fn run(args: Args) -> Result<(), String> {
         });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_args;
+
+    #[test]
+    fn rejects_unknown_surface_before_taking_a_snapshot() {
+        let args = ["--snapshot", "out.png", "--surface", "dokk"];
+        let Err(error) = parse_args(args.into_iter().map(String::from)) else {
+            panic!("unknown surface was accepted");
+        };
+        assert!(error.contains("--surface") && error.contains("dokk"));
+    }
+
+    #[test]
+    fn accepts_all_snapshot_surfaces() {
+        for name in [
+            "dock", "notch", "widgets", "all", "tasks", "snap", "settings",
+        ] {
+            let args = ["--surface", name, "--snapshot", "out.png"];
+            let parsed = parse_args(args.into_iter().map(String::from))
+                .unwrap()
+                .unwrap();
+            assert_eq!(parsed.surface.as_deref(), Some(name));
+        }
+    }
 }
